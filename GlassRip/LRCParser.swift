@@ -11,13 +11,15 @@ struct LyricWord: Hashable {
 struct LyricLine: Identifiable, Hashable {
     let id: Int
     let time: TimeInterval
-    let text: String
+    var text: String
     var words: [LyricWord] = []
     /// Adlibs, shown smaller under the line. Set by `LRCParser.display`.
     var background: [LyricWord] = []
     var backgroundText = ""
     /// Set for a stretch without singing: the time it ends. Such a line has no text.
     var pauseEnd: TimeInterval?
+    /// Sung by another voice (a line in brackets): shown on the other side, as in Apple Music.
+    var otherVoice = false
 
     /// When the last word ends, if the words have times.
     var end: TimeInterval? { (words + background).map(\.end).max() }
@@ -78,8 +80,9 @@ enum LRCParser {
         func add(_ line: LyricLine) {
             result.append(LyricLine(id: result.count, time: line.time, text: line.text, words: line.words,
                                     background: line.background, backgroundText: line.backgroundText,
-                                    pauseEnd: line.pauseEnd))
+                                    pauseEnd: line.pauseEnd, otherVoice: line.otherVoice))
         }
+        let parsed = otherVoices(parsed.map(droppingSectionLabel))
         for (index, line) in parsed.enumerated() {
             if line.text.isEmpty || line.text == "♪" {  // the line before ends here
                 if isGuess {
@@ -137,7 +140,70 @@ enum LRCParser {
             }
         }
         return LyricLine(id: line.id, time: line.time, text: main, words: words,
-                         background: background, backgroundText: adlib)
+                         background: background, backgroundText: adlib, otherVoice: line.otherVoice)
+    }
+
+    /// A line in brackets, or inside a bracket that runs over several lines, is sung by another voice
+    /// (a sample, a hook, a second singer). As in Apple Music it goes on the other side, without the brackets.
+    /// "(Yeah) back to me" stays as it is: the main voice sings after the bracket.
+    private static func otherVoices(_ lines: [LyricLine]) -> [LyricLine] {
+        var openFor = 0  // lines a bracket still open may cover; a few at most, in case it never closes
+        return lines.map { line in
+            let text = line.text.trimmingCharacters(in: .whitespaces)
+            guard !text.isEmpty else {
+                openFor = 0
+                return line
+            }
+            let inside = openFor > 0
+            var depth = inside ? 1 : 0
+            var outside = false
+            for character in text {
+                if character == "(" {
+                    depth += 1
+                } else if character == ")" {
+                    depth = max(0, depth - 1)
+                } else if depth == 0, !character.isWhitespace {
+                    outside = true
+                }
+            }
+            let other = inside || (text.hasPrefix("(") && !outside)
+            openFor = !other || depth == 0 ? 0 : (inside ? openFor - 1 : 8)
+            guard other else { return line }
+            func plain(_ text: String) -> String { text.filter { $0 != "(" && $0 != ")" } }
+            var voice = line
+            voice.text = capitalized(plain(text).trimmingCharacters(in: .whitespaces))
+            voice.words = line.words.map { LyricWord(text: plain($0.text), start: $0.start, end: $0.end) }
+                .filter { !isBlank(Substring($0.text)) }
+            if let first = voice.words.first { voice.words[0].text = capitalized(first.text) }
+            voice.otherVoice = true
+            return voice
+        }
+    }
+
+    /// "Verse 1: Words of the verse" becomes "Words of the verse": some sources glue a section's name to its line.
+    private static func droppingSectionLabel(_ line: LyricLine) -> LyricLine {
+        let text = line.text
+        guard let colon = text.firstIndex(of: ":"), text.distance(from: text.startIndex, to: colon) <= 14 else { return line }
+        let label = text[..<colon].lowercased().trimmingCharacters(in: .whitespaces)
+        let names = ["pre-chorus", "post-chorus", "verse", "chorus", "hook", "bridge", "intro", "outro", "refrain", "interlude"]
+        guard let name = names.first(where: { label.hasPrefix($0) }),
+              label.dropFirst(name.count).allSatisfy({ $0 == " " || $0.isNumber }) else { return line }
+        let rest = text[text.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        guard !rest.isEmpty else { return line }
+        var trimmed = line
+        trimmed.text = rest
+        if !line.words.isEmpty {
+            let letters = text[...colon].filter { !$0.isWhitespace }.count
+            var seen = 0
+            var split = 0
+            while split < line.words.count, seen < letters {
+                seen += line.words[split].text.filter { !$0.isWhitespace }.count
+                split += 1
+            }
+            guard seen == letters, split < line.words.count else { return line }
+            trimmed.words = Array(line.words[split...])
+        }
+        return trimmed
     }
 
     /// Line lyrics often write adlibs in lower case; Apple Music starts them with a capital, as a line.

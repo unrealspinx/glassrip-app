@@ -95,7 +95,7 @@ let shown = LRCParser.display(LRCParser.parse("""
 [00:20.00]
 [00:30.00]Last (one) here
 """))
-check(shown.map(\.text) == ["", "Monday, yeah", "(Hey)", "Fast line", "Next", "", "Last (one) here"], "display: \(shown.map(\.text))")
+check(shown.map(\.text) == ["", "Monday, yeah", "Hey", "Fast line", "Next", "", "Last (one) here"], "display: \(shown.map(\.text))")
 check(shown.map(\.id) == Array(shown.indices), "display ids are positions")
 check(shown[0].time == 0 && shown[0].pauseEnd == 11.6, "pause before the first line")
 check(shown[1].backgroundText == "Whoa" && shown[1].background.isEmpty, "adlib without word times, capitalized")
@@ -118,6 +118,25 @@ check(close(untimed.background[0].start, 34.95) && close(untimed.background[3].e
 let tight = LRCParser.display(LRCParser.parse("[00:21.00]<00:21.000>We <00:22.000>could <00:23.000>(look up high)<00:23.000>\n[00:23.30]Next"))[1]
 check(close(tight.background[0].start, 23) && close(tight.end ?? 0, 23.9), "a short gap still gives the adlib time: \(tight)")
 check(LRCParser.capitalized("(yeah)") == "(Yeah)" && LRCParser.capitalized("Ooh") == "Ooh" && LRCParser.capitalized("¡ay") == "¡Ay", "capitals")
+
+// A line in brackets, even one running over several lines, is another voice: the other side, no brackets.
+let voices = LRCParser.display(LRCParser.parse("""
+[00:10.00]Main line here
+[00:12.00](did you see
+[00:13.00]That it is a song
+[00:14.00]Yes right)
+[00:16.00](Yeah) back to me
+[00:18.00]<00:18.000>(Ooh <00:18.500>ahh)<00:19.000>
+[00:20.00]Verse 1: Words of the verse
+[00:22.00]<00:22.000>Pre-Chorus <00:22.400>2: <00:22.800>sing<00:23.000>
+"""))
+check(voices.map(\.text) == ["", "Main line here", "Did you see", "That it is a song", "Yes right", "(Yeah) back to me",
+                             "Ooh ahh", "Words of the verse", "sing"], "other voices: \(voices.map(\.text))")
+check(voices.map(\.otherVoice) == [false, false, true, true, true, false, true, false, false], "other voice flags")
+check(voices[6].words.map(\.text) == ["Ooh ", "ahh"], "brackets leave the word times: \(voices[6].words)")
+check(voices[8].words.map(\.text) == ["sing"], "a section label leaves its words: \(voices[8].words)")
+let unclosed = LRCParser.display(LRCParser.parse((0..<12).map { "[00:\(String(format: "%02d", $0 * 2)).00]\($0 == 0 ? "(" : "")line \($0)" }.joined(separator: "\n")))
+check(unclosed.filter(\.otherVoice).count == 9, "a bracket that never closes covers a few lines only: \(unclosed.filter(\.otherVoice).count)")
 
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")

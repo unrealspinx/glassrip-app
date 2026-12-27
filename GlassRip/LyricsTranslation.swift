@@ -31,13 +31,14 @@ struct LyricLineView: View {
                 }
             }
             .environment(\.layoutDirection, rightToLeft ? .rightToLeft : .leftToRight)
-            .frame(maxWidth: .infinity, alignment: rightToLeft ? .trailing : .leading)
+            .frame(maxWidth: .infinity, alignment: rightToLeft != line.otherVoice ? .trailing : .leading)
             .opacity(lyricOpacity)
             if let translation {
                 Text(translation)
                     .font(.title2.weight(.semibold))
+                    .multilineTextAlignment(line.otherVoice ? .trailing : .leading)
                     .opacity(phase == .current ? 0.55 : dimmed)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: line.otherVoice ? .trailing : .leading)
             }
         }
         .foregroundStyle(.white)
@@ -68,8 +69,11 @@ struct LyricLineView: View {
         }
     }
 
+    /// Another voice's line ends where the main voice's lines start: on the right, or on the left for Arabic.
+    private var side: HorizontalAlignment { line.otherVoice ? .trailing : .leading }
+
     private func lyricAndAdlibs(at time: Double?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: side, spacing: 4) {
             lyric(at: time)
             if !line.background.isEmpty {
                 flow(line.background, at: time).font(Self.adlibFont).opacity(0.75)
@@ -77,6 +81,7 @@ struct LyricLineView: View {
                 Text(line.backgroundText).font(Self.adlibFont).opacity(0.75)
             }
         }
+        .multilineTextAlignment(line.otherVoice ? .trailing : .leading)
     }
 
     @ViewBuilder
@@ -85,7 +90,7 @@ struct LyricLineView: View {
             Text("♪").font(Self.font)
         } else if let words, words.contains(where: { $0.reading != nil }) {
             let times = LRCParser.times(of: words.map(\.text), in: line.words)
-            WordFlow {
+            WordFlow(trailing: line.otherVoice) {
                 ForEach(Array(words.enumerated()), id: \.offset) { index, word in
                     let sung = fill(at: time, times?[index].start, times?[index].end)
                     VStack(alignment: .leading, spacing: 2) {
@@ -104,7 +109,7 @@ struct LyricLineView: View {
     }
 
     private func flow(_ words: [LyricWord], at time: Double?) -> some View {
-        WordFlow(spacing: 0, lineSpacing: 0) {
+        WordFlow(spacing: 0, lineSpacing: 0, trailing: line.otherVoice) {
             ForEach(Array(LRCParser.wrapGroups(words).enumerated()), id: \.offset) { _, group in
                 HStack(spacing: 0) {
                     ForEach(Array(group.enumerated()), id: \.offset) { _, word in
@@ -180,6 +185,8 @@ struct PauseDots: View {
 struct WordFlow: Layout {
     var spacing: CGFloat = 10
     var lineSpacing: CGFloat = 8
+    /// Rows end at the trailing edge, for a line sung by another voice.
+    var trailing = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -195,14 +202,29 @@ struct WordFlow: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
-            if x > bounds.minX, x + size.width > bounds.maxX { y += rowHeight + lineSpacing; x = bounds.minX; rowHeight = 0 }
-            // A little extra width, so rounding can't push a word's last letter onto a second line.
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: size.width + 0.5, height: size.height))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
+        // The rows first, so each can start where its width puts it.
+        var rows: [[(index: Int, size: CGSize)]] = [[]]
+        var used: CGFloat = 0
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if used > 0, used + size.width > bounds.width {
+                rows.append([])
+                used = 0
+            }
+            rows[rows.count - 1].append((index, size))
+            used += size.width + spacing
+        }
+        var y = bounds.minY
+        for row in rows where !row.isEmpty {
+            let width = row.reduce(0) { $0 + $1.size.width } + spacing * CGFloat(row.count - 1)
+            var x = trailing ? bounds.maxX - width : bounds.minX
+            for item in row {
+                // A little extra width, so rounding can't push a word's last letter onto a second line.
+                subviews[item.index].place(at: CGPoint(x: x, y: y),
+                                           proposal: ProposedViewSize(width: item.size.width + 0.5, height: item.size.height))
+                x += item.size.width + spacing
+            }
+            y += (row.map(\.size.height).max() ?? 0) + lineSpacing
         }
     }
 }

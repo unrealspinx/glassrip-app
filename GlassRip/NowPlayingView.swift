@@ -39,7 +39,7 @@ struct NowPlayingView: View {
                 .background { backdrop(track) }
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
-                    AudioQualitySettingsView(quality: player.shownQuality, codecs: model.losslessCodecs)
+                    AudioQualitySettingsView(codecs: model.losslessCodecs)
                         .preferredColorScheme(.dark)
                 }
                 .onChange(of: track.id) { qualityCard = nil }
@@ -363,7 +363,7 @@ struct NowPlayingView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Failed. " + failure)
             }
-            PlaybackScrubber(player: player) { quality in
+            PlaybackScrubber(player: player, qualityShown: qualityCard != nil) { quality in
                 qualityCard = quality
             }
             HStack(spacing: 0) {
