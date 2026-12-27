@@ -105,6 +105,23 @@ final class Player {
         play(track)
     }
 
+    /// Puts another copy of the song playing in its place, at the same moment, still paused if it was.
+    func swap(to track: Track) {
+        guard let old = current else { return }
+        let position = currentTime, playing = wantsToPlay
+        replace(old, with: track)
+        guard current?.id == track.id, failure == nil else { return }
+        if position > 0 {  // the item takes this up as soon as it is ready
+            currentTime = position
+            seekStarted = playing ? .now : nil
+            player.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
+                Task { @MainActor in if done { self?.playIfReady() } }
+            }
+        }
+        if !playing { pause() }
+        publish()
+    }
+
     private var index: Int? { queue.firstIndex { $0.id == current?.id } }
     var hasNextInQueue: Bool { index.map { $0 + 1 < queue.count } ?? false }
     var hasNext: Bool { hasQueued?() == true || hasNextInQueue || hasMoreAfterQueue?() == true }

@@ -1,14 +1,27 @@
 import Foundation
 import Network
 
-/// When the app asks the computer for a song's lossless copy, from the music folder set up in GlassRip
-/// on the computer. Lossless files are several times larger, so this depends on the network the iPhone
-/// is on now. Songs without a lossless file play as usual either way.
+/// When the app asks the computer for a song's lossless copy. Every song starts in Opus: only a song set to
+/// Lossless in the player's ··· menu is asked for in lossless, and only on the networks chosen in Settings,
+/// because lossless files are several times larger.
 enum LosslessPolicy {
     static let storageKey = "losslessNetwork"
     /// Which lossless format to ask the computer for: `automatic`, or a name from its `losslessCodecs`.
     static let codecKey = "losslessCodec"
     static let automatic = "automatic"
+    private static let songsKey = "losslessSongs"
+
+    /// Whether this song was set to Lossless in its ··· menu. Remembered for each song.
+    static func isChosen(_ key: String?) -> Bool {
+        guard let key else { return false }
+        return UserDefaults.standard.stringArray(forKey: songsKey)?.contains(key) == true
+    }
+
+    static func choose(_ on: Bool, for key: String) {
+        var songs = (UserDefaults.standard.stringArray(forKey: songsKey) ?? []).filter { $0 != key }
+        if on { songs.append(key) }
+        UserDefaults.standard.set(songs, forKey: songsKey)
+    }
 
     static var codec: String? {
         let chosen = UserDefaults.standard.string(forKey: codecKey) ?? automatic

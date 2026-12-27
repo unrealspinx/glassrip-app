@@ -111,7 +111,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Lossless")
                 } footer: {
-                    Text("Plays your own FLAC and ALAC files when a song clearly matches one. Choose the folder in GlassRip's Settings on the computer. Sources you added are asked under the same setting. Lossless songs are about five times larger, so choose which networks may use them. Other songs play as usual.")
+                    Text("Songs play in Opus unless you turn on Lossless in a song's ··· menu while it plays. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger, so choose which networks may use it.")
                 }
 
                 Section {

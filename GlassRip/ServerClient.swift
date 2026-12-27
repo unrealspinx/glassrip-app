@@ -279,7 +279,7 @@ struct ServerClient {
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
         if await OpusSupport.playable { body["audio"] = "opus" }  // smaller files; servers before 1.4.4 ignore it
-        if LosslessPolicy.allowedNow {
+        if LosslessPolicy.isChosen(TrackID.key(for: link)), LosslessPolicy.allowedNow {
             body["lossless"] = true  // the music folder's file, if one matches, or a source's
             if let codec = LosslessPolicy.codec { body["losslessCodec"] = codec }  // servers that send one format ignore it
         }

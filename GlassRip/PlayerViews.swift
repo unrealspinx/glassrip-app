@@ -415,7 +415,7 @@ struct AudioQualitySettingsView: View {
                         LabeledContent("Use Lossless on", value: mode.title)
                     }
                 } footer: {
-                    Text("Lossless songs are about five times larger, so choose which networks may use them.")
+                    Text("Songs play in Opus unless you turn on Lossless in a song's ··· menu. Lossless is about five times larger, so choose which networks may use it.")
                 }
                 .listRowBackground(Color.white.opacity(0.08))
 

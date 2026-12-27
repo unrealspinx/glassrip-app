@@ -92,6 +92,11 @@ final class AppModel {
     @ObservationIgnored private var prefetches: [String: Prefetch] = [:]
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
 
+    /// The song whose other copy is being fetched after the Lossless switch, and why that didn't work.
+    private(set) var losslessSwitching: String?
+    var losslessNotice: Notice?
+    private var losslessTask: Task<Void, Never>?
+
     /// A finished stream that wasn't downloaded. Its transfer keeps serving the player from `part`.
     struct Streamed {
         var item: SavingItem
@@ -612,6 +617,64 @@ final class AppModel {
         } catch {
             notice = Notice(kind: .error, message: "“\(item.track.title)” couldn't be downloaded to this iPhone.",
                             detail: error.localizedDescription)
+        }
+    }
+
+    // MARK: Lossless for one song
+
+    /// The Lossless switch in the player's menu needs the computer, and the link the song came from. A saved
+    /// song plays the file on this iPhone.
+    func canChooseLossless(_ track: Track) -> Bool {
+        !track.isSaved && client != nil && TrackID.key(for: track.info.sourceURL) == track.key && track.key != nil
+    }
+
+    /// Sets the song playing to Lossless, or back to Opus. The copy playing goes on until the computer has the
+    /// other one ready, which then takes over at the same moment with the queue as it was.
+    func setLossless(_ on: Bool, for track: Track) {
+        guard canChooseLossless(track), let key = track.key, let link = track.info.sourceURL else { return }
+        losslessTask?.cancel()
+        losslessSwitching = nil
+        if on, !LosslessPolicy.allowedNow {
+            losslessNotice = Notice(kind: .error, message: "Lossless isn't allowed on the network this iPhone is on. Change it in Audio Quality Settings.")
+            return
+        }
+        LosslessPolicy.choose(on, for: key)
+        losslessSwitching = key
+        losslessTask = Task { await switchCopy(of: key, link: link, lossless: on) }
+    }
+
+    private func switchCopy(of key: String, link: String, lossless: Bool) async {
+        defer { if !Task.isCancelled { losslessSwitching = nil } }
+        do {
+            // The copy playing arrives completely first, so asking for the other one can't cut it short.
+            while downloads[key] != nil { try await Task.sleep(for: .milliseconds(300)) }
+            guard player.current?.key == key else { return }
+            let reached = try await reach { try await $0.resolve(link) }
+            var state = reached.answer
+            while state.stage != "ready" {
+                if state.stage == "failed" {
+                    throw ServerError(message: state.error ?? "The computer couldn't prepare this copy.", detail: state.detail, code: state.code)
+                }
+                state = try await nextStatus(after: state, client: reached.client)
+            }
+            try Task.checkCancellation()
+            guard state.key == key, let playing = player.current, playing.key == key, !playing.isSaved, downloads[key] == nil else { return }
+            let found = state.audioQuality?.losslessBadge != nil
+            if lossless, !found {
+                LosslessPolicy.choose(false, for: key)
+                losslessNotice = Notice(kind: .error, message: "Your computer found no lossless copy of “\(playing.title)”. It keeps playing in \(playing.info.audioQuality?.label ?? "Opus").")
+                return
+            }
+            guard found != (playing.info.audioQuality?.losslessBadge != nil) else { return }
+            streamed[key] = nil
+            Library.removeIncomplete(key)
+            let track = try beginStream(state, client: reached.client)
+            player.swap(to: track)
+            Diagnostics.log("lossless \(key): now \(state.audioQuality?.label ?? "another copy")")
+        } catch {
+            guard !Task.isCancelled else { return }
+            if lossless { LosslessPolicy.choose(false, for: key) }
+            losslessNotice = ServerClient.describe(error)
         }
     }
 

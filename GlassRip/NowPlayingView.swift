@@ -68,6 +68,12 @@ struct NowPlayingView: View {
                 } message: {
                     Text("This removes the audio file and its saved artwork, metadata and lyrics from this iPhone.")
                 }
+                .alert("Lossless", isPresented: Binding(get: { model.losslessNotice != nil },
+                                                        set: { if !$0 { model.losslessNotice = nil } })) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text([model.losslessNotice?.message, model.losslessNotice?.detail].compactMap { $0 }.joined(separator: "\n\n"))
+                }
                 .alert("Couldn't Update Details", isPresented: Binding(get: { updateError != nil },
                                                                        set: { if !$0 { updateError = nil } })) {
                     Button("OK", role: .cancel) {}
@@ -326,6 +332,13 @@ struct NowPlayingView: View {
                     Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
                 }
                 GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
+                if model.canChooseLossless(track) {
+                    Toggle(isOn: Binding(get: { LosslessPolicy.isChosen(track.key) },
+                                         set: { model.setLossless($0, for: track) })) {
+                        Label("Lossless", systemImage: "waveform")
+                        if model.losslessSwitching == track.key { Text("Switching…") }
+                    }
+                }
                 Button { showSpeed = true } label: {
                     Label("Playback Speed", systemImage: "gauge.with.dots.needle.50percent")
                     Text(player.speed == 1 ? "Normal" : "\(Player.speedText(player.speed))×")
