@@ -305,6 +305,14 @@ enum PageTint {
         var red = Double(pixel[0]) / 255
         var green = Double(pixel[1]) / 255
         var blue = Double(pixel[2]) / 255
+        // An average of many colours is muddy; Apple Music's page colour is vivid, so bring the colour back.
+        var hue: CGFloat = 0, saturation: CGFloat = 0, bright: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(red: red, green: green, blue: blue, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &bright, alpha: &alpha)
+        if saturation > 0.08 {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            UIColor(hue: hue, saturation: min(1, saturation * 1.5), brightness: bright, alpha: 1).getRed(&r, green: &g, blue: &b, alpha: &alpha)
+            (red, green, blue) = (Double(r), Double(g), Double(b))
+        }
         let light = 0.2126 * red + 0.7152 * green + 0.0722 * blue
         if light > 0.28 {  // white text on it keeps well above 4.5:1
             let scale = 0.28 / light
@@ -350,6 +358,11 @@ struct PageActions: View {
     /// The round button after Play: Download All on an album. Hidden when nil.
     var plus: (() -> Void)?
     var plusEnabled = true
+    /// The round button's symbol and spoken name.
+    var plusSymbol = "plus"
+    var plusLabel = "Download All"
+    /// Play's text and triangle, in the page's colour on the white button as in Apple Music.
+    var playColor: Color = .black
     let play: (_ shuffled: Bool) -> Void
 
     var body: some View {
@@ -368,7 +381,7 @@ struct PageActions: View {
                     .font(.title3.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)  // the button keeps its size at the largest text sizes
-                    .foregroundStyle(.black)
+                    .foregroundStyle(playColor)
                     .frame(width: 150, height: 50)
             }
             .buttonStyle(.glassProminent)
@@ -377,14 +390,14 @@ struct PageActions: View {
 
             if let plus {
                 Button(action: plus) {
-                    Image(systemName: "plus")
+                    Image(systemName: plusSymbol)
                         .font(.title3.weight(.semibold))
                         .frame(width: 50, height: 50)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .disabled(!plusEnabled)
-                .accessibilityLabel("Download All")
+                .accessibilityLabel(plusLabel)
             }
         }
         .disabled(!enabled)
@@ -399,6 +412,8 @@ struct PageSongRow: View {
     let isCurrent: Bool
     let isPlaying: Bool
     var allowAlbumLink = true
+    /// On an album: the album's artists, left out under each title, and no lengths, as in Apple Music.
+    var albumArtists: [String]? = nil
     let tap: () -> Void
     let playNext: () -> Void
     let addToQueue: () -> Void
@@ -435,7 +450,7 @@ struct PageSongRow: View {
                                     .accessibilityLabel("Explicit")
                             }
                         }
-                        if !song.artists.isEmpty {
+                        if !song.artists.isEmpty, !sameArtists {
                             Text(song.artists.joined(separator: ", "))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -449,7 +464,7 @@ struct PageSongRow: View {
                             .foregroundStyle(.secondary)
                             .accessibilityLabel("Saved on iPhone")
                     }
-                    if let duration = song.duration, duration > 0 {
+                    if albumArtists == nil, let duration = song.duration, duration > 0 {
                         Text(PlaybackScrubber.format(duration))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -479,6 +494,12 @@ struct PageSongRow: View {
         }
         .padding(.horizontal)
         .frame(minHeight: 56)
+    }
+
+    private var sameArtists: Bool {
+        guard let albumArtists else { return false }
+        let album = Set(albumArtists.map { Names.plain($0) })
+        return !album.isEmpty && Set(song.artists.map { Names.plain($0) }).isSubset(of: album)
     }
 
     @ViewBuilder

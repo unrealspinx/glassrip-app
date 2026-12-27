@@ -318,31 +318,34 @@ struct AudioQualityCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            LosslessMarkView(width: 56, height: 34, lineWidth: 2.6)
+            LosslessMarkView(width: 64, height: 38, lineWidth: 2.6)
+                .foregroundStyle(.white.opacity(0.62))  // gray, as in Apple Music
                 .frame(maxWidth: .infinity)
-                .padding(.top, 2)
-                .padding(.bottom, 18)
+                .padding(.top, 22)
+                .padding(.bottom, 34)
                 .accessibilityHidden(true)
             Text(quality.losslessBadge ?? "Audio Quality")
-                .font(.headline)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 14)
             if let line = quality.formatLine {
-                Text(line).font(.subheadline).foregroundStyle(.white.opacity(0.62))
+                Text(line).font(.body).foregroundStyle(.white.opacity(0.6)).padding(.horizontal, 14)
             }
             Button(action: openSettings) {
                 Text("Audio Quality Settings")
                     .font(.body)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(.white.opacity(0.16), in: .capsule)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(.white.opacity(0.14), in: .capsule)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
-            .padding(.top, 18)
+            .padding(.top, 30)
             Button(action: close) {
                 Text("OK")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(maxWidth: .infinity, minHeight: 48)
                     .background(.white, in: .capsule)
                     .contentShape(.capsule)
             }
@@ -350,12 +353,12 @@ struct AudioQualityCard: View {
             .padding(.top, 8)
         }
         .foregroundStyle(.white)
-        .padding(18)
-        .frame(maxWidth: 292)
-        .background(.thinMaterial, in: .rect(cornerRadius: 30, style: .continuous))  // lightly frosted, untinted, as in Apple Music
+        .padding(16)
+        .frame(maxWidth: 360)
+        .background(.regularMaterial, in: .rect(cornerRadius: 38, style: .continuous))  // dark frosted glass, untinted, as in Apple Music
         .environment(\.colorScheme, .dark)
-        .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.08)) }
-        .padding(.horizontal, 24)
+        .overlay { RoundedRectangle(cornerRadius: 38, style: .continuous).strokeBorder(.white.opacity(0.1)) }
+        .padding(.horizontal, 36)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)

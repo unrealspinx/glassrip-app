@@ -340,7 +340,8 @@ struct AlbumView: View {
         let all = songs
         let shown = arranged(all)
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+            tint.ignoresSafeArea()  // the cover's colour, all the way down, as in Apple Music
+                .animation(.smooth(duration: 0.6), value: tint)
             ScrollView {
                 VStack(spacing: 14) {
                     header(shown)
@@ -350,7 +351,6 @@ struct AlbumView: View {
                     footer(all)
                 }
                 .padding(.bottom, 30)
-                .background(alignment: .top) { fade }
             }
             .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, now in scrolled = now }
@@ -372,16 +372,6 @@ struct AlbumView: View {
     }
 
     // MARK: Parts
-
-    /// The page behind the songs: the cover's own colour, melting down into black.
-    private var fade: some View {
-        LinearGradient(stops: [.init(color: tint, location: 0), .init(color: tint, location: 0.38),
-                               .init(color: tint.opacity(0.45), location: 0.65), .init(color: .clear, location: 1)],
-                       startPoint: .top, endPoint: .bottom)
-            .frame(height: 1150)
-            .animation(.smooth(duration: 0.6), value: tint)
-            .accessibilityHidden(true)
-    }
 
     /// The cover from edge to edge, 1:1, or Apple Music's animated one, 3:4. Its lower part melts into the page.
     private var cover: some View {
@@ -417,14 +407,14 @@ struct AlbumView: View {
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 artistLine
-                if let details { Text(details).font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.65)) }
-                HStack(spacing: 12) {
-                    headerButton("Play", "play.fill") { play(shown, shuffled: false) }
-                    headerButton("Shuffle", "shuffle") { play(shown, shuffled: true) }
-                }
-                .disabled(shown.isEmpty)
-                .padding(.top, 16)
+                detailsLine
+                PageActions(enabled: !shown.isEmpty,
+                            plus: saveAction,
+                            plusEnabled: model.bulk == nil,
+                            plusSymbol: "arrow.down", playColor: tint) { shuffled in play(shown, shuffled: shuffled) }
+                    .padding(.top, 14)
                 if let about = page?.about, !about.isEmpty { aboutText(about) }
+                Divider().overlay(.white.opacity(0.25)).padding(.top, 14)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
@@ -432,18 +422,11 @@ struct AlbumView: View {
         }
     }
 
-    private func headerButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.body.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(.white.opacity(0.16), in: .capsule)
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
+    /// Download All, when the computer has the album's songs.
+    private var saveAction: (() -> Void)? {
+        guard let tracks = page?.tracks, !tracks.isEmpty, model.client != nil else { return nil }
+        let name = page?.title ?? title
+        return { model.saveAll(tracks, title: name) }
     }
 
     /// The title with the explicit mark inside the same text, so the line stays centered when it wraps.
@@ -454,27 +437,52 @@ struct AlbumView: View {
         return Text("\(name) \(mark)")
     }
 
-    /// "Album · 2007"
-    private var details: String? {
-        let parts = [page?.kind, page?.year].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// "Hip-Hop/Rap · 2007 · Lossless": the genre and quality come from songs saved on this iPhone.
+    @ViewBuilder
+    private var detailsLine: some View {
+        let saved = songs.compactMap(\.saved)
+        let genre = saved.lazy.compactMap { $0.info.genres?.first }.first ?? page?.kind
+        let text = [genre, page?.year].compactMap { $0 }.joined(separator: " · ")
+        let badges = Set(saved.compactMap { $0.info.audioQuality?.losslessBadge })
+        let badge = badges.isEmpty ? nil : (badges == ["Hi-Res Lossless"] ? "Hi-Res Lossless" : "Lossless")
+        if !text.isEmpty || badge != nil {
+            HStack(spacing: 4) {
+                if !text.isEmpty { Text(text + (badge == nil ? "" : " ·")) }
+                if let badge {
+                    LosslessMarkView(width: 15, height: 9, lineWidth: 1.1)
+                    Text(badge)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.top, 2)
+            .accessibilityElement(children: .combine)
+        }
     }
 
     private func aboutText(_ about: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(about)
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
-                .lineLimit(aboutOpen ? nil : 3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if about.count > 150 {
-                Button(aboutOpen ? "Less" : "More") { withAnimation(.smooth) { aboutOpen.toggle() } }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(minHeight: 44)
+        // Two lines with MORE at the end of the second, as in Apple Music; tapping shows all of it.
+        Text(about)
+            .font(.subheadline)
+            .foregroundStyle(.white.opacity(0.8))
+            .lineLimit(aboutOpen ? nil : 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomTrailing) {
+                if !aboutOpen, about.count > 90 {
+                    Text("MORE")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(.leading, 28)
+                        .background(LinearGradient(stops: [.init(color: tint.opacity(0), location: 0), .init(color: tint, location: 0.35)],
+                                                   startPoint: .leading, endPoint: .trailing))
+                        .accessibilityHidden(true)
+                }
             }
-        }
-        .padding(.top, 14)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(.smooth) { aboutOpen.toggle() } }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(aboutOpen ? "Shows less" : "Shows all of it")
+            .padding(.top, 16)
     }
 
     private func play(_ shown: [PageSong], shuffled: Bool) {
@@ -517,14 +525,15 @@ struct AlbumView: View {
         LazyVStack(spacing: 0) {
             ForEach(shown) { song in
                 PageSongRow(song: song, showArtwork: false, client: model.client, isCurrent: model.isCurrent(song),
-                            isPlaying: model.player.isPlaying, allowAlbumLink: false) {
+                            isPlaying: model.player.isPlaying, allowAlbumLink: false,
+                            albumArtists: artists.map(\.name)) {
                     if model.isCurrent(song) { model.player.togglePlayPause() } else { playSongs(shown, from: song, model: model) }
                 } playNext: {
                     if let queued = song.queued { model.enqueue(queued, next: true) }
                 } addToQueue: {
                     if let queued = song.queued { model.enqueue(queued, next: false) }
                 }
-                Divider().padding(.leading, 56).opacity(0.3)
+                Divider().overlay(.white.opacity(0.25)).padding(.leading, 56)
             }
         }
     }
