@@ -2,13 +2,19 @@ name: Build unsigned IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Mac to build on (Intel when Apple silicon Macs are busy; the app is arm64 either way)"
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     env:
       BUILD_DIR: ${{ github.workspace }}/build
