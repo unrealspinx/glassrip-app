@@ -18,6 +18,10 @@ struct SearchTab: View {
     /// The artist named exactly what was searched, shown above the songs, and the search it belongs to.
     @State private var artistHit: SearchArtist?
     @State private var artistQuery = ""
+    /// What was last searched for: the same text again means the source changed, not that someone is typing.
+    @State private var lastText = ""
+    @State private var waiting = false
+    @State private var submitted = false
     @AppStorage("searchSource") private var source = SearchSource.auto
     @AppStorage("recentSearches") private var recent = ""
 
@@ -76,9 +80,14 @@ struct SearchTab: View {
             .scrollDismissesKeyboard(.immediately)
             .task(id: request) { await search(text) }
             .task(id: lookAheadLink) {
-                // Once it has been on screen a moment, the computer starts finding its audio, artwork and
-                // lyrics, so a tap only has to download. YouTube's own required wait passes meanwhile.
-                guard let link = lookAheadLink, (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
+                guard let link = lookAheadLink else { return }
+                if isLink, TrackID.key(for: link) != nil {
+                    // A pasted link: the computer starts preparing it at once, so a tap only has to download.
+                    return await model.prepareAhead(link)
+                }
+                // A result: once it has been on screen a moment, the computer starts finding its audio, artwork
+                // and lyrics. YouTube's own required wait passes meanwhile.
+                guard (try? await Task.sleep(for: .milliseconds(600))) != nil else { return }
                 await model.lookAhead(link)
             }
             .toolbar {
@@ -263,8 +272,20 @@ struct SearchTab: View {
         }
         isSearching = true
         let asked = request
-        Diagnostics.log("search: waiting for typing to pause")
-        try? await Task.sleep(for: .milliseconds(450))
+        // Only typing is waited out, and briefly: a tapped recent search, a changed source or the Search key goes at once.
+        let typing = text != lastText && !recentList.contains { $0.caseInsensitiveCompare(text) == .orderedSame }
+        lastText = text
+        if typing {
+            Diagnostics.log("search: waiting for typing to pause")
+            waiting = true
+            var waited = 0
+            while waited < 300, !submitted, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(25))
+                waited += 25
+            }
+            waiting = false
+            submitted = false
+        }
         guard !Task.isCancelled else { return Diagnostics.log("search: replaced before sending") }
         async let artist = findArtist(text)  // side by side with the songs; it takes a few seconds longer
         do {
@@ -306,6 +327,7 @@ struct SearchTab: View {
             model.playLink(text)
         } else if !text.isEmpty {
             remember(text)
+            if waiting { submitted = true }
         }
     }
 

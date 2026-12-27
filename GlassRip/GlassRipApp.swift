@@ -7,6 +7,7 @@ struct GlassRipApp: App {
         // .playback keeps audio playing with the silent switch on and in the background.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         LosslessPolicy.start()
+        OpusSupport.warmUp()
     }
 
     var body: some Scene {

@@ -26,6 +26,8 @@ struct PlayRequest: Equatable {
     var failure: Notice?
     /// Plays after the song that was playing, instead of replacing the queue.
     var continuing = false
+    /// A song that is already in the queue and is being sent again: it takes the old entry's place.
+    var replacing: Track?
 }
 
 /// A track that is streaming. It joins the library only if Download was chosen (`AppModel.downloadKeys`),
@@ -59,6 +61,8 @@ final class AppModel {
     let player: Player
     let route = ServerRoute()
     private(set) var tracks: [Track] = []
+    /// Links the computer was already asked to prepare ahead of a tap.
+    private var askedToPrepare: Set<String> = []
     private(set) var saving: [SavingItem] = []
     /// Songs Download was chosen for: saved to the library once every byte has arrived.
     private(set) var downloadKeys: Set<String> = []
@@ -116,7 +120,7 @@ final class AppModel {
         player.playAfterQueue = { [weak self] in self?.playNextResult() }
         player.restartStream = { [weak self] track in
             guard let self, let link = track.info.sourceURL, self.client != nil else { return false }
-            self.start(key: track.key, link: link, title: track.title, artist: track.artist, artworkPath: nil)
+            self.start(key: track.key, link: link, title: track.title, artist: track.artist, artworkPath: nil, replacing: track)
             return true
         }
     }
@@ -200,8 +204,8 @@ final class AppModel {
     }
 
     /// Starts a track at once: on its own, or straight after the one playing.
-    private func begin(_ track: Track, continuing: Bool) {
-        if continuing { player.advance(to: track) } else { player.start(track, in: [track]) }
+    private func begin(_ track: Track, continuing: Bool, replacing old: Track? = nil) {
+        if let old { player.replace(old, with: track) } else if continuing { player.advance(to: track) } else { player.start(track, in: [track]) }
         trimStreamed()
     }
 
@@ -287,6 +291,15 @@ final class AppModel {
         await client.lookup(link)
     }
 
+    /// The computer starts preparing a pasted link as soon as it is pasted, so Play only has to download.
+    /// Asking again for a link already asked about does nothing.
+    func prepareAhead(_ link: String) async {
+        guard let key = TrackID.key(for: link), client != nil, track(forKey: key) == nil,
+              savingItem(forKey: key) == nil, request?.key != key, askedToPrepare.insert(key).inserted else { return }
+        Diagnostics.log("prepare \(key): asked")
+        _ = try? await client?.resolve(link, prefetch: true)
+    }
+
     private func playNextResult() {
         guard !upNext.isEmpty else { return }
         start(upNext.removeFirst(), continuing: true)
@@ -319,21 +332,22 @@ final class AppModel {
         player.start(track, in: queue)
     }
 
-    private func start(key: String?, link: String, title: String, artist: String?, artworkPath: String?, continuing: Bool = false) {
+    private func start(key: String?, link: String, title: String, artist: String?, artworkPath: String?,
+                       continuing: Bool = false, replacing: Track? = nil) {
         if let key, let prefetched = prefetches.removeValue(forKey: key) {
             cancelRequest()
-            return adopt(prefetched, key: key, continuing: continuing)
+            return adopt(prefetched, key: key, continuing: continuing, replacing: replacing)
         }
         discardPrefetches(keeping: key)
         if let local = track(forKey: key) {  // saved on iPhone: no computer needed
             cancelRequest()
             Diagnostics.log("play \(local.key ?? local.id): saved on iPhone")
-            begin(local, continuing: continuing)
+            begin(local, continuing: continuing, replacing: replacing)
             return prefetchNext()
         }
         if let item = savingItem(forKey: key) {  // streaming now, or streamed a moment ago
             cancelRequest()
-            begin(item.track, continuing: continuing)
+            begin(item.track, continuing: continuing, replacing: replacing)
             return prefetchNext()
         }
         guard client != nil else {
@@ -343,7 +357,7 @@ final class AppModel {
         cancelRequest()
         notice = nil
         player.pause()
-        let request = PlayRequest(key: key, title: title, artist: artist, artworkPath: artworkPath, continuing: continuing)
+        let request = PlayRequest(key: key, title: title, artist: artist, artworkPath: artworkPath, continuing: continuing, replacing: replacing)
         self.request = request
         requestTask = Task { await prepare(request, link: link) }
     }
@@ -372,7 +386,7 @@ final class AppModel {
             Diagnostics.log("resolve \(state.key): \(state.stage ?? "?")")
             if let local = track(forKey: state.key) {  // a link that only the computer could identify
                 request = nil
-                return begin(local, continuing: original.continuing)
+                return begin(local, continuing: original.continuing, replacing: original.replacing)
             }
             while state.stage != "ready" {
                 if state.stage == "failed" {
@@ -395,7 +409,7 @@ final class AppModel {
             let track = try beginStream(state, client: client)
             guard isActive(original) else { return }  // the transfer goes on and still saves the track
             request = nil
-            begin(track, continuing: original.continuing)
+            begin(track, continuing: original.continuing, replacing: original.replacing)
             prefetchNext()
         } catch {
             guard isActive(original) else { return }
@@ -506,7 +520,7 @@ final class AppModel {
     }
 
     /// Plays a prefetched song from its transfer, complete or still arriving.
-    private func adopt(_ prefetched: Prefetch, key: String, continuing: Bool) {
+    private func adopt(_ prefetched: Prefetch, key: String, continuing: Bool, replacing: Track? = nil) {
         Diagnostics.log("play \(key): prefetched, \(prefetched.done == nil ? "still arriving" : "complete")")
         var item = prefetched.item
         if let done = prefetched.done {
@@ -518,7 +532,7 @@ final class AppModel {
             saving.insert(item, at: 0)
             downloads[key] = prefetched.download
         }
-        begin(item.track, continuing: continuing)
+        begin(item.track, continuing: continuing, replacing: replacing)
         prefetchNext()
     }
 

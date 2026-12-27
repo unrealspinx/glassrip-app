@@ -97,6 +97,14 @@ final class Player {
         play(track)
     }
 
+    /// Plays `track` in the place of `old` in the queue, for a streamed song that is being sent again.
+    func replace(_ old: Track, with track: Track) {
+        guard queue.contains(where: { $0.id == old.id }) else { return start(track, in: [track]) }
+        queue.removeAll { $0.id == track.id && $0.id != old.id }
+        if let at = queue.firstIndex(where: { $0.id == old.id }) { queue[at] = track }
+        play(track)
+    }
+
     private var index: Int? { queue.firstIndex { $0.id == current?.id } }
     var hasNextInQueue: Bool { index.map { $0 + 1 < queue.count } ?? false }
     var hasNext: Bool { hasQueued?() == true || hasNextInQueue || hasMoreAfterQueue?() == true }
