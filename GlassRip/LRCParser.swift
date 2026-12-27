@@ -213,12 +213,13 @@ enum LRCParser {
     /// A line that only names a part of the song or who sings it: "Chorus 2: Singer & (sample)", "[Verse 1]", "Intro".
     static func isPartLabel(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespaces)
-        let pattern = #"^[\[(]?\s*(pre-chorus|post-chorus|verse|chorus|hook|bridge|intro|outro|refrain|interlude|skit)(\s*\d+)?\s*(\([^)]*\))?\s*([:\-–][^\])]*)?[\])]?$"#
+        let pattern = #"^[\[(]?\s*(pre-chorus|post-chorus|verse|chorus|hook|bridge|intro|outro|refrain|interlude|skit)(\s*\d+)?\s*(\([^)]*\))?\s*(:.*)?[\])]?$"#
         guard text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil else { return false }
         guard let colon = text.firstIndex(of: ":") else { return true }
-        let rest = text[text.index(after: colon)...].lowercased()
-        return rest.count <= 40 && (rest.contains("&") || rest.contains("sample") || rest.contains("singer")
-                                    || rest.split(separator: " ").count <= 3)
+        // "Verse 1: Let's go" keeps its words: only what surely names singers goes.
+        let rest = text[text.index(after: colon)...].lowercased().trimmingCharacters(in: .whitespaces)
+        let enclosed = (text.hasPrefix("[") && text.hasSuffix("]")) || (text.hasPrefix("(") && text.hasSuffix(")"))
+        return rest.isEmpty || (rest.count <= 40 && (enclosed || rest.contains("&") || rest.contains("sample") || rest.contains("singer")))
     }
 
     /// "Verse 1: Words of the verse" becomes "Words of the verse": some sources glue a section's name to its line.

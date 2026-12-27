@@ -286,21 +286,26 @@ enum LyricsTranslations {
 
     static var target: Locale.Language { Locale.current.language }
 
-    static func key(_ lyricsVersion: String, _ language: LyricsLanguage) -> String {
-        "\(lyricsVersion)|\(language.rawValue)|\(target.minimalIdentifier)"
+    static func key(_ lyricsVersion: String) -> String {
+        "\(lyricsVersion)|\(target.minimalIdentifier)"
     }
     static func cached(_ key: String) -> [String: String]? { cache[key] }
     static func store(_ translations: [String: String], for key: String) { cache[key] = translations }
 
-    /// Whether the phone can translate this language into its own, and whether the language pack is already there.
-    static func availability(of language: LyricsLanguage) async -> (supported: Bool, installed: Bool) {
-        guard language.baseCode != target.languageCode?.identifier else { return (false, false) }
-        let status = await LanguageAvailability().status(from: Locale.Language(identifier: language.rawValue), to: target)
+    /// Whether the phone can translate this language (a code such as "ja") into its own, and whether the
+    /// language pack is already there.
+    static func availability(of code: String) async -> (supported: Bool, installed: Bool) {
+        let status = await LanguageAvailability().status(from: Locale.Language(identifier: code), to: target)
         return (status != .unsupported, status == .installed)
     }
 
-    static func configuration(for language: LyricsLanguage) -> TranslationSession.Configuration {
-        TranslationSession.Configuration(source: Locale.Language(identifier: language.rawValue), target: target)
+    static func configuration(for code: String) -> TranslationSession.Configuration {
+        TranslationSession.Configuration(source: Locale.Language(identifier: code), target: target)
+    }
+
+    /// "Japanese and Hindi".
+    static func names(_ codes: [String]) -> String {
+        ListFormatter.localizedString(byJoining: codes.map { Locale.current.localizedString(forIdentifier: $0) ?? $0 })
     }
 
     #if DEBUG

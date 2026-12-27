@@ -356,6 +356,7 @@ struct NowPlayingView: View {
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
+        .menuOrder(.fixed)  // the status line stays last
         .accessibilityLabel("More")
     }
 
@@ -765,6 +766,14 @@ private struct LyricsPanel: View {
     @State private var language: LyricsLanguage?
     @State private var readings: [String: [Pronunciation.Word]] = [:]
     @State private var translations: [String: String] = [:]
+    /// Each line's language, for lines not already in the phone's language: a song can mix several.
+    @State private var lineLanguages: [String: String] = [:]
+    /// The languages the phone can translate, most lines first; those it can't; packs still to download.
+    @State private var translatable: [String] = []
+    @State private var untranslatable: [String] = []
+    @State private var missingPacks: [String] = []
+    /// Languages still to translate in this round, one session each.
+    @State private var queue: [String] = []
     @State private var canTranslate = false
     /// The language pack is on the phone, or the person asked for it: only then may iOS offer the download.
     @State private var translationReady = false
@@ -773,7 +782,7 @@ private struct LyricsPanel: View {
     @AppStorage("lyricsTranslation") private var showTranslation = false
     @AppStorage("lyricsPronunciation") private var showPronunciation = false
 
-    private var canPronounce: Bool { language?.hasPronunciation == true && !lines.isEmpty }
+    private var canPronounce: Bool { !readings.isEmpty && !lines.isEmpty }
     private var translating: Bool { canTranslate && showTranslation }
     private var layoutKey: Int {
         var hasher = Hasher()
@@ -857,16 +866,14 @@ private struct LyricsPanel: View {
             if let translationNote {
                 Text(translationNote).font(.footnote).foregroundStyle(.white.opacity(0.75))
             } else if !translationReady {
-                Button("Download \(languageName) and Translate") { translationReady = true; startTranslation() }
+                Button("Download \(LyricsTranslations.names(missingPacks)) and Translate") { translationReady = true; startTranslation() }
                     .font(.footnote.weight(.semibold))
             } else if !translations.isEmpty {
-                Text("Translated on this iPhone").font(.caption).foregroundStyle(.white.opacity(0.65))
+                Text(untranslatable.isEmpty ? "Translated on this iPhone"
+                     : "Translated on this iPhone. Lines in \(LyricsTranslations.names(untranslatable)) can't be translated here.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.65))
             }
         }
-    }
-
-    private var languageName: String {
-        language.flatMap { Locale.current.localizedString(forIdentifier: $0.rawValue) } ?? "Language"
     }
 
     private func load() async {
@@ -878,15 +885,19 @@ private struct LyricsPanel: View {
         if text.isEmpty, let url = track.lrcURL, let saved = try? String(contentsOf: url, encoding: .utf8) { text = saved }
         lines = LRCParser.display(LRCParser.parse(text))
         translations = [:]  // the lyrics may have been replaced
-        guard let language = LyricsLanguage.detect(lines.map(\.text).joined(separator: "\n")) else { return }
-        self.language = language
-        if language.hasPronunciation {
-            var found: [String: [Pronunciation.Word]] = [:]
-            for line in lines where !line.text.isEmpty && found[line.text] == nil {
-                found[line.text] = Pronunciation.words(in: line.text, language: language)
+        queue = []
+        canTranslate = false
+        let texts = lines.map(\.text)
+        language = LyricsLanguage.detect(texts.joined(separator: "\n"))
+        // Each line in its own language: a Japanese song with English lines, or Hindi, Punjabi and English.
+        let perLine = LyricsLanguage.perLine(texts)
+        var found: [String: [Pronunciation.Word]] = [:]
+        for (line, code) in perLine {
+            if let spoken = LyricsLanguage(rawValue: code), spoken.hasPronunciation {
+                found[line] = Pronunciation.words(in: line, language: spoken)
             }
-            readings = found
         }
+        readings = found
         #if DEBUG
         if preview {
             canTranslate = true
@@ -895,40 +906,71 @@ private struct LyricsPanel: View {
             return
         }
         #endif
-        let availability = await LyricsTranslations.availability(of: language)
-        canTranslate = availability.supported
-        translationReady = availability.installed
+        let own = LyricsTranslations.target.languageCode?.identifier
+        let foreign = perLine.filter { String($0.value.prefix(2)) != own }  // lines already in the phone's language stay
+        var supported: [String] = [], missing: [String] = [], unsupported: [String] = []
+        for code in Set(foreign.values).sorted() {
+            let availability = await LyricsTranslations.availability(of: code)
+            if !availability.supported {
+                unsupported.append(code)
+            } else {
+                supported.append(code)
+                if !availability.installed { missing.append(code) }
+            }
+        }
+        guard !Task.isCancelled else { return }
+        let counts = Dictionary(grouping: foreign.values, by: { $0 }).mapValues(\.count)
+        lineLanguages = foreign
+        translatable = supported.sorted { counts[$0, default: 0] > counts[$1, default: 0] }
+        untranslatable = unsupported
+        missingPacks = missing
+        canTranslate = !supported.isEmpty
+        translationReady = missing.isEmpty
         if showTranslation { startTranslation() }
     }
 
     private func startTranslation() {
-        guard canTranslate, translationReady, let language, translations.isEmpty else { return }
-        if let cached = LyricsTranslations.cached(LyricsTranslations.key(lyricsVersion, language)) {
+        guard canTranslate, translationReady, translations.isEmpty, queue.isEmpty else { return }
+        if let cached = LyricsTranslations.cached(LyricsTranslations.key(lyricsVersion)) {
             translations = cached
             return
         }
         translationNote = nil
-        if configuration == nil {
-            configuration = LyricsTranslations.configuration(for: language)
-        } else {
+        queue = translatable
+        if let first = queue.first { run(first) }
+    }
+
+    /// Starts a session for one language; the same language again reruns the session it had.
+    private func run(_ code: String) {
+        let next = LyricsTranslations.configuration(for: code)
+        if configuration?.source == next.source {
             configuration?.invalidate()
+        } else {
+            configuration = next
         }
     }
 
+    /// Translates the lines of the first language in the queue, then starts the next language's session.
     private func translate(with session: TranslationSession) async {
-        guard let language else { return }
-        let texts = Array(Set(lines.map(\.text).filter { !$0.isEmpty }))
+        guard let code = queue.first else { return }
+        let texts = Array(Set(lines.map(\.text).filter { !$0.isEmpty && lineLanguages[$0] == code }))
         let requests = texts.map { TranslationSession.Request(sourceText: $0, clientIdentifier: $0) }
         do {
             var found: [String: String] = [:]
             for response in try await session.translations(from: requests) {
                 if let id = response.clientIdentifier, response.targetText != id { found[id] = response.targetText }
             }
-            translations = found
-            LyricsTranslations.store(found, for: LyricsTranslations.key(lyricsVersion, language))
+            translations.merge(found) { _, new in new }
         } catch {
-            translationNote = "Couldn't translate these lyrics. If the download was cancelled, turn Show Translation off and on to try again."
-            Diagnostics.log("lyrics translation failed: \(error)")
+            translationNote = "Couldn't translate the lines in \(LyricsTranslations.names([code])). If a download was cancelled, turn Show Translation off and on to try again."
+            Diagnostics.log("lyrics translation failed (\(code)): \(error)")
+        }
+        guard !queue.isEmpty else { return }
+        queue.removeFirst()
+        if let next = queue.first {
+            run(next)
+        } else if translationNote == nil {
+            LyricsTranslations.store(translations, for: LyricsTranslations.key(lyricsVersion))
         }
     }
 

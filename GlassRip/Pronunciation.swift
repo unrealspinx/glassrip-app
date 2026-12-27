@@ -183,3 +183,114 @@ enum Pronunciation {
             .lowercased()
     }
 }
+
+// MARK: - Songs in more than one language
+
+extension LyricsLanguage {
+    enum Script: Hashable { case kana, hangul, han, arabic, devanagari, cyrillic, latin, other(String) }
+
+    /// The language of each line as a BCP 47 code ("ja", "en", "hi", "pa"), for songs that mix languages:
+    /// Japanese verses with English lines, or Hindi, Punjabi and English in one song. A line is judged by its
+    /// script first. A line in Latin letters is in the song's usual Latin language unless it clearly isn't.
+    /// Lines without letters are left out.
+    static func perLine(_ texts: [String]) -> [String: String] {
+        let unique = Array(Set(texts.filter { !$0.isEmpty }))
+        let song = unique.joined(separator: "\n")
+        let hasKana = song.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0xFF66...0xFF9F).contains($0.value) }
+        let chinese = chineseVariant(song)
+        let usualLatin = usual(unique.filter { script(of: $0) == .latin })
+        var found: [String: String] = [:]
+        for text in unique {
+            let code: String?
+            switch script(of: text) {
+            case .kana?: code = "ja"
+            case .hangul?: code = "ko"
+            case .han?: code = hasKana ? "ja" : chinese  // a line of kanji only, in a Japanese song
+            case .arabic?: code = recognized(text, among: [.arabic, .persian, .urdu]) ?? "ar"
+            case .devanagari?: code = recognized(text, among: [.hindi, .marathi]) ?? "hi"
+            case .cyrillic?: code = recognized(text, among: [.russian, .ukrainian, .bulgarian]) ?? "ru"
+            case .other(let fixed)?: code = fixed
+            case .latin?: code = latin(text, usual: usualLatin)
+            case nil: code = nil
+            }
+            if let code { found[text] = code }
+        }
+        return found
+    }
+
+    /// The line's main script. Kana makes a line Japanese even beside kanji or English, and two letters of
+    /// another script decide a line otherwise in Latin letters ("Oh, oh 함께라면").
+    static func script(of text: String) -> Script? {
+        var counts: [Script: Int] = [:]
+        for scalar in text.unicodeScalars {
+            let found: Script?
+            switch scalar.value {
+            case 0x3040...0x30FF, 0x31F0...0x31FF, 0xFF66...0xFF9F: found = .kana
+            case 0xAC00...0xD7A3, 0x1100...0x11FF, 0x3130...0x318F: found = .hangul
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF: found = .han
+            case 0x0600...0x06FF, 0x0750...0x077F: found = .arabic
+            case 0x0900...0x097F: found = .devanagari
+            case 0x0980...0x09FF: found = .other("bn")
+            case 0x0A00...0x0A7F: found = .other("pa")
+            case 0x0A80...0x0AFF: found = .other("gu")
+            case 0x0B80...0x0BFF: found = .other("ta")
+            case 0x0C00...0x0C7F: found = .other("te")
+            case 0x0C80...0x0CFF: found = .other("kn")
+            case 0x0D00...0x0D7F: found = .other("ml")
+            case 0x0E00...0x0E7F: found = .other("th")
+            case 0x0590...0x05FF: found = .other("he")
+            case 0x0370...0x03FF: found = .other("el")
+            case 0x0400...0x04FF: found = .cyrillic
+            case 0x41...0x5A, 0x61...0x7A, 0xC0...0x24F: found = .latin
+            default: found = nil
+            }
+            if let found { counts[found, default: 0] += 1 }
+        }
+        if counts[.kana] != nil { return .kana }
+        let latin = counts[.latin] ?? 0
+        if let best = counts.filter({ $0.key != .latin }).max(by: { $0.value < $1.value }), best.value >= 2 || latin == 0 {
+            return best.key
+        }
+        return latin > 0 ? .latin : nil
+    }
+
+    private static func chineseVariant(_ text: String) -> String {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = [.simplifiedChinese, .traditionalChinese]
+        recognizer.processString(text)
+        return recognizer.dominantLanguage == .traditionalChinese ? "zh-Hant" : "zh-Hans"
+    }
+
+    private static func recognized(_ text: String, among choices: [NLLanguage]) -> String? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.languageConstraints = choices
+        recognizer.processString(text)
+        return recognizer.dominantLanguage?.rawValue
+    }
+
+    /// The language of most of the song's Latin-letter lines, read from all of them together.
+    private static func usual(_ lines: [String]) -> NLLanguage? {
+        guard !lines.isEmpty else { return nil }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(lines.joined(separator: "\n"))
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).max(by: { $0.value < $1.value }), best.value >= 0.5 else {
+            return nil
+        }
+        return best.key
+    }
+
+    /// A short line ("Woah", "Y-yeah") can't be judged alone, so it takes the song's usual Latin language. A
+    /// longer line is another language only when that is clear, so that Hindi or Punjabi written in Latin
+    /// letters isn't taken for some other language.
+    private static func latin(_ text: String, usual: NLLanguage?) -> String? {
+        let words = text.split(whereSeparator: { $0.isWhitespace }).count
+        let recognizer = NLLanguageRecognizer()
+        if let usual { recognizer.languageHints = [usual: 0.8] }
+        recognizer.processString(text)
+        if words >= 4, let best = recognizer.languageHypotheses(withMaximum: 1).max(by: { $0.value < $1.value }),
+           best.value >= 0.9, best.key != usual {
+            return best.key.rawValue
+        }
+        return usual?.rawValue
+    }
+}

@@ -157,7 +157,9 @@ check(sung.map(\.text) == ["Can you see it", "That it is a morning", "Oh yes", "
       "chorus text: \(sung.map(\.text))")
 check(sung.map(\.otherVoice) == [true, true, true, false, true, true, true, false], "chorus voices: \(sung.map(\.otherVoice))")
 check(LRCParser.isPartLabel("Hook: Singer") && LRCParser.isPartLabel("Outro (Singer)") && !LRCParser.isPartLabel("Verse 1: First words of the verse")
-      && !LRCParser.isPartLabel("Hooked on a feeling"), "part labels")
+      && !LRCParser.isPartLabel("Hooked on a feeling") && !LRCParser.isPartLabel("Verse 1: Let's go")
+      && !LRCParser.isPartLabel("Pre-Chorus 2: sing") && !LRCParser.isPartLabel("Hook - line and sinker")
+      && LRCParser.isPartLabel("[Hook: Name]") && LRCParser.isPartLabel("Chorus:"), "part labels")
 
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")
