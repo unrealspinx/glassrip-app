@@ -221,13 +221,52 @@ enum PageImages {
         if let hit = cache.object(forKey: address as NSString) { return hit }
         guard let (data, response) = try? await URLSession.shared.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              let image = UIImage(data: data), let alpha = image.cgImage?.alphaInfo else { return nil }
-        switch alpha {
-        case .none, .noneSkipFirst, .noneSkipLast: return nil
-        default: break
-        }
+              let decoded = UIImage(data: data), let image = inkOnly(decoded) else { return nil }
         cache.setObject(image, forKey: address as NSString)
         return image
+    }
+
+    /// The signature's ink in white on a clear background. Some files are scans on paper rather than ink on a
+    /// transparent background, so the paper (the most common lightness) becomes clear as well as any transparency.
+    static func inkOnly(_ image: UIImage) -> UIImage? {
+        guard let source = image.cgImage, source.width > 0, source.height > 0, source.width * source.height <= 4_000_000 else { return nil }
+        let width = source.width, height = source.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space, bitmapInfo: info) else { return nil }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // Lightness of each visible pixel (un-premultiplied), to find the paper's and the ink's.
+        var lightness = [Double](repeating: 255, count: width * height)
+        var visible: [Double] = []
+        for index in 0..<(width * height) {
+            let alpha = Double(pixels[index * 4 + 3])
+            guard alpha > 0 else { continue }
+            let red = Double(pixels[index * 4]), green = Double(pixels[index * 4 + 1]), blue = Double(pixels[index * 4 + 2])
+            let light = (0.2126 * red + 0.7152 * green + 0.0722 * blue) * 255 / alpha
+            lightness[index] = light
+            if alpha > 128 { visible.append(light) }
+        }
+        guard !visible.isEmpty else { return nil }
+        visible.sort()
+        let opaqueShare = Double(visible.count) / Double(width * height)
+        // Mostly transparent: ink on a clear background already, so every visible pixel is ink.
+        let paper = opaqueShare < 0.5 ? 256 : visible[visible.count / 2] - 12
+        let ink = visible[visible.count / 100]
+        let range = max(paper - ink, 40)
+        for index in 0..<(width * height) {
+            let alpha = Double(pixels[index * 4 + 3])
+            let share = min(1, max(0, (paper - lightness[index]) / range))
+            let value = UInt8((alpha * share).rounded())
+            pixels[index * 4] = value  // white, premultiplied
+            pixels[index * 4 + 1] = value
+            pixels[index * 4 + 2] = value
+            pixels[index * 4 + 3] = value
+        }
+        guard let output = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: width * 4, space: space, bitmapInfo: info)?.makeImage() else { return nil }
+        return UIImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
     }
 
     static func local(_ url: URL?) -> UIImage? {

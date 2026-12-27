@@ -227,8 +227,57 @@ def square_jpeg(data, timeout=10):
         return None
 
 
+APPLE_ART = re.compile(r"^https://is\d-ssl\.mzstatic\.com/image/thumb/\S+/\d+x\d+bb\.(?:jpg|jpeg|png)$")
+
+
+def album_name(name):
+    """An album's name without Apple's and Spotify's " - Single" or " - EP"."""
+    return normalize(re.sub(r"\s+-\s+(single|ep)$", "", str(name or ""), flags=re.I))
+
+
+def apple_cover(track, deadline):
+    """The song's album cover from Apple Music (1200 pixels square), or None. Only for a clear match: the same
+    title and version, an artist in common, and the same album when the album is known, else a length within
+    5 seconds. Never raises."""
+    title = base_title(track.get("title") or "")
+    artists = [normalize(a) for a in track.get("artists") or [] if normalize(a)]
+    if not normalize(title) or not artists:
+        return None
+    found = http_json("https://itunes.apple.com/search?" + urllib.parse.urlencode(
+        {"term": f"{title} {track['artists'][0]}", "media": "music", "entity": "song", "limit": 15}), deadline)
+    album, duration = album_name(track.get("album")), track.get("duration")
+    for item in (found.get("results") if isinstance(found, dict) else None) or []:
+        if not isinstance(item, dict) or not APPLE_ART.match(str(item.get("artworkUrl100") or "")):
+            continue
+        name = item.get("trackName") or ""
+        if normalize(base_title(name)) != normalize(title) or version_words(name) != version_words(track.get("title")):
+            continue
+        artist_text = normalize(item.get("artistName"))
+        if not any(a in artist_text for a in artists):
+            continue
+        length = (item.get("trackTimeMillis") or 0) / 1000
+        if duration and length and abs(duration - length) > 5:
+            continue
+        if album:
+            if album_name(item.get("collectionName")) != album:
+                continue
+        elif not (duration and length):
+            continue
+        return re.sub(r"/\d+x\d+bb\.(?:jpg|jpeg|png)$", "/1200x1200bb.jpg", item["artworkUrl100"])
+    return None
+
+
 def find_artwork(track, audio_path, deadline):
-    """Returns (bytes, mime type) or None. SpotDL/Spotify artwork first, then the source thumbnail."""
+    """Returns (bytes, mime type) or None. Apple Music's cover first, as it is often the cleanest; then
+    SpotDL/Spotify artwork, then the source's own cover or thumbnail."""
+    try:
+        apple = apple_cover(track, deadline)
+        data = http_get(apple, deadline, limit=10 * 1024 * 1024) if apple else b""
+        if image_type(data):
+            log("artwork from Apple Music")
+            return data, image_type(data)
+    except Exception as exc:
+        warn(f"Apple Music artwork skipped: {type(exc).__name__}: {exc}")
     if audio_path and track.get("provider") == "spotify":
         art = embedded_artwork(audio_path)
         if art:

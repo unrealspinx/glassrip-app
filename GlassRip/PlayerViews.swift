@@ -236,9 +236,7 @@ struct LosslessBadge: View {
         if let badge = quality.losslessBadge {
             Button(action: onTap) {
                 HStack(spacing: 4) {
-                    LosslessMark()
-                        .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-                        .frame(width: 16, height: 9)
+                    LosslessMarkView(width: 16, height: 9, lineWidth: 1.2)
                     Text(badge)
                         .font(.caption2.weight(.semibold))
                         .lineLimit(1)
@@ -251,6 +249,31 @@ struct LosslessBadge: View {
             .buttonStyle(.plain)
             .accessibilityLabel(quality.spokenLabel ?? badge)
             .accessibilityHint("Shows the audio quality")
+        }
+    }
+}
+
+/// The Lossless mark: the app's LosslessMark.png when a build adds one (white on clear, tinted like text),
+/// else the drawn coil below.
+struct LosslessMarkView: View {
+    let width: CGFloat
+    let height: CGFloat
+    let lineWidth: CGFloat
+
+    private static let image: UIImage? = Bundle.main.path(forResource: "LosslessMark", ofType: "png")
+        .flatMap { UIImage(contentsOfFile: $0) }
+
+    var body: some View {
+        if let image = Self.image {
+            Image(uiImage: image)
+                .renderingMode(.template)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: width, height: height)
+        } else {
+            LosslessMark()
+                .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+                .frame(width: width, height: height)
         }
     }
 }
@@ -306,9 +329,7 @@ struct AudioQualityCard: View {
                 .onTapGesture(perform: close)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                LosslessMark()
-                    .stroke(style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
-                    .frame(width: 58, height: 32)
+                LosslessMarkView(width: 60, height: 36, lineWidth: 2.6)
                     .frame(maxWidth: .infinity)
                     .padding(.bottom, 18)
                     .accessibilityHidden(true)

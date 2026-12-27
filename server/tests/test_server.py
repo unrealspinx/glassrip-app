@@ -250,6 +250,49 @@ class Extras(unittest.TestCase):
             self.assertNotIn("coverURL", track)
 
 
+class AppleCovers(unittest.TestCase):
+    ART = "https://is1-ssl.mzstatic.com/image/thumb/Music/v4/aa/bb/cc/source/100x100bb.jpg"
+    TRACK = {"title": "Stronger", "artists": ["Kanye West"], "album": "Graduation", "duration": 312}
+
+    def answer(self, **changes):
+        item = {"trackName": "Stronger", "artistName": "Kanye West", "collectionName": "Graduation",
+                "trackTimeMillis": 311867, "artworkUrl100": self.ART}
+        return {"results": [{**item, **changes}]}
+
+    def cover(self, answer, track=None):
+        with mock.patch.object(media, "http_json", return_value=answer):
+            return media.apple_cover(track or self.TRACK, time.monotonic() + 5)
+
+    def test_a_clear_match_gives_a_large_cover(self):
+        self.assertEqual(self.cover(self.answer()), self.ART.replace("100x100bb.jpg", "1200x1200bb.jpg"))
+        self.assertIsNotNone(self.cover(self.answer(collectionName="Graduation - Single")))
+
+    def test_anything_less_than_clear_gives_none(self):
+        self.assertIsNone(self.cover(self.answer(collectionName="Stronger - Single")))  # another album's cover
+        self.assertIsNone(self.cover(self.answer(trackName="Stronger (Live)")))
+        self.assertIsNone(self.cover(self.answer(artistName="A Tribute Band")))
+        self.assertIsNone(self.cover(self.answer(trackTimeMillis=200000)))
+        self.assertIsNone(self.cover(self.answer(artworkUrl100="https://example.com/a.jpg")))
+        self.assertIsNone(self.cover(self.answer(), {**self.TRACK, "album": None, "duration": None}))
+        self.assertIsNotNone(self.cover(self.answer(), {**self.TRACK, "album": None}))  # the length decides
+        self.assertIsNone(self.cover(None))
+
+    def test_apple_first_then_the_usual_cover(self):
+        jpeg = b"\xff\xd8\xff" + b"apple"
+        track = {**self.TRACK, "provider": "spotify", "coverURL": "https://i.scdn.co/image/ab67616d0000b273aa"}
+        fetched = []
+
+        def get(url, deadline, limit=0):
+            fetched.append(url)
+            return jpeg if "mzstatic" in url else b"\xff\xd8\xff" + b"spotify"
+
+        with mock.patch.object(media, "http_json", return_value=self.answer()), mock.patch.object(media, "http_get", side_effect=get):
+            self.assertEqual(media.find_artwork(track, None, time.monotonic() + 5), (jpeg, "image/jpeg"))
+        with mock.patch.object(media, "http_json", return_value={"results": []}), mock.patch.object(media, "http_get", side_effect=get):
+            self.assertEqual(media.find_artwork(track, None, time.monotonic() + 5)[0], b"\xff\xd8\xff" + b"spotify")
+        self.assertIn("mzstatic", fetched[0])
+
+
 class Diagnosis(unittest.TestCase):
     def test_codes(self):
         cases = {
