@@ -131,13 +131,13 @@ struct SettingsView: View {
                     }
                     Button("Clear Incomplete Downloads", role: .destructive) {
                         model.clearIncomplete()
-                        usage = Library.usage()
+                        usage = Library.usage(keeping: model.keysInUse)
                     }
                     .disabled((usage?.incompleteBytes ?? 0) == 0)
                 } header: {
                     Text("Storage")
                 } footer: {
-                    Text("Songs you stream aren't kept. Choose Download in the player's ··· menu to save one, and it plays without the computer. Delete songs in the Library. Songs still streaming are not cleared.")
+                    Text("Songs you stream aren't kept. Choose Download in the player's ··· menu to save one, and it plays without the computer. Delete songs in the Library. Clearing removes streamed songs you didn't download; the song playing now and transfers still arriving stay.")
                 }
 
                 Section("If it can't connect") {
@@ -151,7 +151,7 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             }
             .navigationTitle("Settings")
-            .task { usage = Library.usage() }
+            .task { usage = Library.usage(keeping: model.keysInUse) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

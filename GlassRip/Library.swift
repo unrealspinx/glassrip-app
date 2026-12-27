@@ -318,9 +318,12 @@ enum Library {
     static var incompleteRoot: URL { URL.cachesDirectory.appending(path: "Incomplete", directoryHint: .isDirectory) }
 
     /// A folder for one streaming track. Hex keeps case-sensitive keys apart on any file system.
+    static func incompleteName(_ key: String) -> String {
+        key.utf8.map { String(format: "%02x", $0) }.joined()
+    }
+
     static func incompleteFolder(for key: String) throws -> URL {
-        let name = key.utf8.map { String(format: "%02x", $0) }.joined()
-        let folder = incompleteRoot.appending(path: name, directoryHint: .isDirectory)
+        let folder = incompleteRoot.appending(path: incompleteName(key), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
     }
@@ -331,7 +334,7 @@ enum Library {
 
     /// Deletes partial downloads, except the folders in `keeping` (tracks streaming right now).
     static func clearIncomplete(keeping keys: Set<String> = []) {
-        let keep = Set(keys.compactMap { try? incompleteFolder(for: $0).lastPathComponent })
+        let keep = Set(keys.map(incompleteName))
         let folders = (try? FileManager.default.contentsOfDirectory(at: incompleteRoot, includingPropertiesForKeys: nil)) ?? []
         for folder in folders where !keep.contains(folder.lastPathComponent) {
             try? FileManager.default.removeItem(at: folder)
@@ -346,7 +349,8 @@ enum Library {
         var incompleteBytes: Int64 = 0
     }
 
-    static func usage() -> Usage {
+    /// `keeping`: tracks streaming or playing now. Their partial files can't be cleared, so they aren't counted.
+    static func usage(keeping keys: Set<String> = []) -> Usage {
         var usage = Usage()
         let saved = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.fileSizeKey],
                                                                   options: .skipsHiddenFiles)) ?? []
@@ -354,8 +358,12 @@ enum Library {
             usage.savedBytes += size(url)
             if isAudio(url) { usage.savedTracks += 1 }
         }
-        if let walker = FileManager.default.enumerator(at: incompleteRoot, includingPropertiesForKeys: [.fileSizeKey]) {
-            for case let url as URL in walker { usage.incompleteBytes += size(url) }
+        let keep = Set(keys.map(incompleteName))
+        let folders = (try? FileManager.default.contentsOfDirectory(at: incompleteRoot, includingPropertiesForKeys: nil)) ?? []
+        for folder in folders where !keep.contains(folder.lastPathComponent) {
+            if let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) {
+                for case let url as URL in walker { usage.incompleteBytes += size(url) }
+            }
         }
         return usage
     }

@@ -63,7 +63,7 @@ import quality
 import spares
 from logs import ANSI, PRIORITY_FLAG, PRIORITY_NAME, log, raise_priority, redact, setup, severity
 
-SERVER_VERSION = "1.6.0"
+SERVER_VERSION = "1.6.1"
 PORT = int(os.environ.get("RIP_PORT", "8000"))
 TOKEN = os.environ.get("RIP_TOKEN", "").strip()
 REMOTE_KEY = os.environ.get("RIP_REMOTE_KEY", "").strip()
@@ -104,6 +104,7 @@ ART_HOSTS = ("ytimg.com", "googleusercontent.com", "ggpht.com", "saavncdn.com", 
 CHUNK = 64 * 1024
 SPOTIFY_ID = re.compile(r"^[A-Za-z0-9]{22}$")
 MUSIC = music_folder.MusicFolder(os.environ.get("RIP_MUSIC_FOLDER", "").strip() or None)
+LOSSLESS_CODECS = ["alac"]          # what lossless copies are sent as (FLAC and others are converted); the app lists these
 LOSSLESS = {}                      # key -> the lossless copy the app asked for last: {"key": "ll-...", tool, url, opus}
                                    # or a source's copy: {"key": "hs-...", "until": ..., "details": ...}, see source_status
 SOURCES = http_source.Sources()    # HTTPS sources the user added; main() reads the saved ones
@@ -1567,6 +1568,35 @@ def add_motion(job_id, track):
 MOTIONS = OrderedDict()  # key -> MP4 bytes, None (no animated artwork) or "pending"; only the last few
 
 
+ALBUM_MOTIONS = OrderedDict()  # (album, artist) -> MP4 bytes, None (none on Apple Music) or "pending"; only the last few
+
+
+def start_album_motion(album, artist):
+    """Looks for an album's Apple Music animated artwork unless that is known already. Returns its key."""
+    key = tuple(" ".join(text.lower().split()) for text in (album, artist))
+    with STATE_LOCK:
+        if key in ALBUM_MOTIONS:
+            return key
+        ALBUM_MOTIONS[key] = "pending"
+        while len(ALBUM_MOTIONS) > 8:
+            ALBUM_MOTIONS.popitem(last=False)
+    threading.Thread(target=finish_album_motion, args=(key, album, artist), daemon=True).start()
+    return key
+
+
+def finish_album_motion(key, album, artist):
+    clip = None
+    try:
+        if shutil.which("ffmpeg"):
+            with MOTION_LOCK:
+                clip = media.apple_motion({"album": album, "artists": [artist]})
+    except Exception as exc:
+        media.warn(f"album animated artwork failed: {type(exc).__name__}: {exc}")
+    with STATE_LOCK:
+        if key in ALBUM_MOTIONS:
+            ALBUM_MOTIONS[key] = clip
+
+
 def start_track_motion(key, track):
     """Looks for a prepared track's animated artwork unless that's known already. The phone asks for it
     at GET /tracks/<key>/motion once it has saved the audio."""
@@ -1590,7 +1620,7 @@ def finish_track_motion(key, track):
 
 QUIET_PATHS = ("/jobs/", "/tracks/", "/art/", "/stream/", "/lookup")  # polled often, or logged by their handlers
 SOURCE_ROUTES = ("/sources", "/sources/test", "/sources/update", "/sources/remove")
-ROUTES = ("GET /health, GET /search?q=, GET /search/artist?q=, GET /artist, GET /album, GET or POST /sources, POST /lookup, POST /resolve, GET /tracks/<key>, "
+ROUTES = ("GET /health, GET /search?q=, GET /search/artist?q=, GET /artist, GET /album, GET /album/motion, GET or POST /sources, POST /lookup, POST /resolve, GET /tracks/<key>, "
           "GET /tracks/<key>/motion, GET or HEAD /stream/<key>, POST /refresh, POST /download")
 
 
@@ -1630,7 +1660,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         parts = urlsplit(self.path)
         path = parts.path
-        known = path in ("/health", "/search", "/search/artist", "/artist", "/album", "/sources") or path.startswith(("/jobs/", "/tracks/", "/stream/", "/art/"))
+        known = path in ("/health", "/search", "/search/artist", "/artist", "/album", "/album/motion", "/sources") or path.startswith(("/jobs/", "/tracks/", "/stream/", "/art/"))
         if not known:
             return self.send_json(404, {"error": f"Not found. Use {ROUTES}.", "code": "not_found"})
         if not self.token_ok():
@@ -1646,6 +1676,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.search(parse_qs(parts.query))
         if path == "/search/artist":
             return self.artist_hit(parse_qs(parts.query))
+        if path == "/album/motion":
+            return self.album_motion(parse_qs(parts.query))
         if path in ("/artist", "/album"):
             return self.music_page(path[1:], parse_qs(parts.query))
         if path.startswith("/stream/"):
@@ -1694,9 +1726,28 @@ class Handler(BaseHTTPRequestHandler):
             clip = MOTIONS.get(key)
         if not known:
             if not meta:
+                with STATE_LOCK:
+                    preparing = (PREP.get(key) or {}).get("stage") not in (None, "failed")
+                if preparing:  # the app asks while the audio is still being prepared; the search starts once the details name the album
+                    return self.send_json(202, {"motion": "pending"})
                 return self.send_json(404, {"error": "This track isn't prepared on the computer.", "code": "not_prepared"})
             start_track_motion(key, meta.get("track") or {})  # prepared before this server started
             clip = "pending"
+        if isinstance(clip, bytes):
+            return self.send_bytes(200, "video/mp4", clip)
+        if clip == "pending":
+            return self.send_json(202, {"motion": "pending"})
+        return self.send_json(404, {"error": "This album has no animated artwork.", "code": "no_motion"})
+
+    def album_motion(self, query):
+        """GET /album/motion?album=&artist=: the album's Apple Music animated artwork for the album page. Never
+        Spotify's canvas: that one changes from song to song."""
+        album, artist = ((query.get(k) or [""])[0].strip()[:200] for k in ("album", "artist"))
+        if not album or not artist:
+            return self.send_json(400, {"error": "Give the album and the artist.", "code": "bad_request"})
+        key = start_album_motion(album, artist)
+        with STATE_LOCK:
+            clip = ALBUM_MOTIONS.get(key)
         if isinstance(clip, bytes):
             return self.send_bytes(200, "video/mp4", clip)
         if clip == "pending":
@@ -1723,6 +1774,7 @@ class Handler(BaseHTTPRequestHandler):
             "cookies_from_browser": bool(BROWSER),
             "token_required": bool(TOKEN),
             "instance": INSTANCE,
+            "losslessCodecs": LOSSLESS_CODECS,
             "features": ["jobs", "metadata", "artwork", "lyrics", "search", "resolve", "stream", "motion", "refresh",
                          "lookup", "wait", "prefetch", "jiosaavn", "pages", "lossless", "sources", "audioQuality"],
             "musicFolder": MUSIC.status(),

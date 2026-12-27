@@ -274,6 +274,16 @@ enum PageImages {
     }
 }
 
+/// Album covers that move, kept in Caches so an album opens with its animation the next time.
+enum AlbumMotionCache {
+    static func url(album: String, artist: String) -> URL? {
+        let name = "\(album)\u{0}\(artist)".lowercased().utf8.map { String(format: "%02x", $0) }.joined()
+        let folder = URL.cachesDirectory.appending(path: "AlbumMotion", directoryHint: .isDirectory)
+        guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else { return nil }
+        return folder.appending(path: String(name.prefix(200)) + ".mp4")
+    }
+}
+
 /// The colour behind a page: the average of the bottom of its cover, dark enough for white text.
 enum PageTint {
     static let fallback = Color(white: 0.11)

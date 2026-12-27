@@ -37,18 +37,10 @@ struct NowPlayingView: View {
                 .foregroundStyle(.white)
                 .tint(.white)
                 .background { backdrop(track) }
-                .overlay {
-                    if let quality = qualityCard {
-                        AudioQualityCard(quality: quality) {
-                            qualityCard = nil
-                            showQualitySettings = true
-                        } close: {
-                            withAnimation(.smooth(duration: 0.2)) { qualityCard = nil }
-                        }
-                    }
-                }
+                .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
-                    AudioQualitySettingsView().preferredColorScheme(.dark)
+                    AudioQualitySettingsView(quality: player.shownQuality, codecs: model.losslessCodecs)
+                        .preferredColorScheme(.dark)
                 }
                 .onChange(of: track.id) { qualityCard = nil }
                 .task(id: [track.id, track.motionURL?.path ?? ""]) { await findMotion(for: track) }
@@ -273,6 +265,35 @@ struct NowPlayingView: View {
         }
     }
 
+    /// The quality card over a dimmed player. The dimming fades by itself and covers the whole screen at once;
+    /// only the card scales in.
+    private var qualityOverlay: some View {
+        ZStack {
+            if qualityCard != nil {
+                Color.black.opacity(0.42)
+                    .ignoresSafeArea()
+                    .contentShape(.rect)
+                    .onTapGesture { closeQualityCard() }
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+            if let quality = qualityCard {
+                AudioQualityCard(quality: quality) {
+                    qualityCard = nil
+                    showQualitySettings = true
+                } close: {
+                    closeQualityCard()
+                }
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
+            }
+        }
+        .animation(.smooth(duration: 0.22), value: qualityCard != nil)
+    }
+
+    private func closeQualityCard() {
+        qualityCard = nil
+    }
+
     private func moreMenu(_ track: Track) -> some View {
         Menu {
             if let quality = player.current?.audioURL == track.audioURL ? player.shownQuality : track.info.audioQuality,
@@ -343,7 +364,7 @@ struct NowPlayingView: View {
                     .accessibilityLabel("Failed. " + failure)
             }
             PlaybackScrubber(player: player) { quality in
-                withAnimation(.smooth(duration: 0.25)) { qualityCard = quality }
+                qualityCard = quality
             }
             HStack(spacing: 0) {
                 transport("Previous track", "backward.fill", size: 30, action: player.previous)

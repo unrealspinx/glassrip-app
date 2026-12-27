@@ -6,6 +6,14 @@ import Network
 /// is on now. Songs without a lossless file play as usual either way.
 enum LosslessPolicy {
     static let storageKey = "losslessNetwork"
+    /// Which lossless format to ask the computer for: `automatic`, or a name from its `losslessCodecs`.
+    static let codecKey = "losslessCodec"
+    static let automatic = "automatic"
+
+    static var codec: String? {
+        let chosen = UserDefaults.standard.string(forKey: codecKey) ?? automatic
+        return chosen == automatic ? nil : chosen
+    }
 
     enum Mode: String, CaseIterable, Identifiable {
         case off, wifi, both, cellular

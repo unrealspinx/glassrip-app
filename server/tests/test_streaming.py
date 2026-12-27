@@ -225,6 +225,40 @@ class StreamingHTTP(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, e.headers, e.read()
 
+    def test_8a_motion_is_pending_while_the_song_is_still_being_prepared(self):
+        key = "yt-bbbbbbbbbbb"
+        with server.STATE_LOCK:
+            server.PREP[key] = {"key": key, "stage": "downloading"}
+        try:
+            self.assertEqual(self.call(f"/tracks/{key}/motion")[0], 202)
+            with server.STATE_LOCK:
+                server.PREP[key]["stage"] = "failed"
+            self.assertEqual(self.call(f"/tracks/{key}/motion")[0], 404)
+        finally:
+            with server.STATE_LOCK:
+                server.PREP.pop(key, None)
+
+    def test_8b_album_motion_is_apple_music_only(self):
+        with server.STATE_LOCK:
+            server.ALBUM_MOTIONS.clear()
+        asked = []
+
+        def apple(track):
+            asked.append(track)
+            return b"APPLE-clip"
+
+        with mock.patch.object(server.media, "apple_motion", apple), \
+             mock.patch.object(server.media, "spotify_canvas", side_effect=AssertionError("canvas must not be used")), \
+             mock.patch.object(server.shutil, "which", return_value="ffmpeg"):
+            for _ in range(100):
+                status, headers, body = self.call("/album/motion?album=Late%20Registration&artist=Kanye%20West")
+                if status != 202:
+                    break
+                time.sleep(0.05)
+        self.assertEqual((status, headers["Content-Type"], body), (200, "video/mp4", b"APPLE-clip"))
+        self.assertEqual(asked, [{"album": "Late Registration", "artists": ["Kanye West"]}])
+        self.assertEqual(self.call("/album/motion?album=Only")[0], 400)
+
     def test_8_animated_artwork_for_a_streamed_track(self):
         self.prepare()
         for _ in range(100):

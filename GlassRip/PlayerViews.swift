@@ -231,20 +231,21 @@ struct LosslessBadge: View {
     let quality: AudioQuality
     /// Opens the details card, as tapping the badge does in Apple Music.
     var onTap: () -> Void = {}
+    @ScaledMetric(relativeTo: .caption2) private var textSize: CGFloat = 10
 
     var body: some View {
         if let badge = quality.losslessBadge {
             Button(action: onTap) {
-                HStack(spacing: 4) {
-                    LosslessMarkView(width: 16, height: 9, lineWidth: 1.2)
+                HStack(spacing: 3) {
+                    LosslessMarkView(width: textSize * 1.5, height: textSize * 0.9, lineWidth: 1.1)
                     Text(badge)
-                        .font(.caption2.weight(.semibold))
+                        .font(.system(size: textSize, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
                 }
-                .padding(.horizontal, 8)
-                .frame(minHeight: 28)
-                .contentShape(.capsule)
+                .padding(.horizontal, 14)
+                .frame(height: 28)  // a comfortable target around a small mark, with no background of its own
+                .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(quality.spokenLabel ?? badge)
@@ -309,80 +310,123 @@ struct LosslessMark: Shape {
 }
 
 /// Apple Music's card for the quality badge: the mark, the quality, its bit depth, sample rate and codec,
-/// a way to the setting, and OK.
+/// a way to the setting, and OK. The dimming behind it is drawn by the player, so it can fade on its own.
 struct AudioQualityCard: View {
     let quality: AudioQuality
     let openSettings: () -> Void
     let close: () -> Void
 
-    /// "24-bit/176.4 kHz ALAC"
-    private var detailLine: String? {
-        let codec = AudioQuality.name(quality.codec)
-        let parts = [quality.detail, codec == quality.detail ? nil : codec].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
-    }
-
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.35)
-                .ignoresSafeArea()
-                .onTapGesture(perform: close)
+        VStack(alignment: .leading, spacing: 2) {
+            LosslessMarkView(width: 56, height: 34, lineWidth: 2.6)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+                .padding(.bottom, 18)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                LosslessMarkView(width: 60, height: 36, lineWidth: 2.6)
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, 18)
-                    .accessibilityHidden(true)
-                Text(quality.losslessBadge ?? "Audio Quality")
-                    .font(.headline)
-                    .accessibilityAddTraits(.isHeader)
-                if let detailLine {
-                    Text(detailLine).font(.subheadline).foregroundStyle(.white.opacity(0.65))
-                }
-                if let technical = quality.technicalLine {
-                    Text(technical).font(.footnote).foregroundStyle(.white.opacity(0.5))
-                }
-                Button(action: openSettings) {
-                    Text("Audio Quality Settings").frame(maxWidth: .infinity, minHeight: 32)
-                }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-                .padding(.top, 18)
-                Button(action: close) {
-                    Text("OK").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 32)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(.white)
-                .controlSize(.large)
+            Text(quality.losslessBadge ?? "Audio Quality")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let line = quality.formatLine {
+                Text(line).font(.subheadline).foregroundStyle(.white.opacity(0.62))
             }
-            .foregroundStyle(.white)
-            .padding(22)
-            .frame(maxWidth: 300)
-            .glassEffect(.regular, in: .rect(cornerRadius: 34))
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape, close)
+            Button(action: openSettings) {
+                Text("Audio Quality Settings")
+                    .font(.body)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white.opacity(0.14), in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 18)
+            Button(action: close) {
+                Text("OK")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(.white, in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 8)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+        .foregroundStyle(.white)
+        .padding(18)
+        .frame(maxWidth: 292)
+        .background(Color(white: 0.16).opacity(0.94), in: .rect(cornerRadius: 30, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.08)) }
+        .padding(.horizontal, 24)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape, close)
     }
 }
 
-/// The Lossless setting on its own, opened from the quality card. Settings has the same picker.
+/// The audio quality settings, opened from the quality card: what is playing, which networks may use lossless,
+/// which lossless format to ask the computer for, and what the labels mean. Settings has the network choice too.
 struct AudioQualitySettingsView: View {
+    let quality: AudioQuality?
+    /// The lossless formats the computer says it can send (its /health `losslessCodecs`).
+    let codecs: [String]
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
+    @AppStorage(LosslessPolicy.codecKey) private var codec = LosslessPolicy.automatic
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Form {
+            List {
+                if let quality, let badge = quality.losslessBadge {
+                    Section {
+                        VStack(spacing: 6) {
+                            LosslessMarkView(width: 60, height: 36, lineWidth: 2.6).padding(.bottom, 8).accessibilityHidden(true)
+                            Text(badge).font(.title3.bold())
+                            if let line = quality.formatLine {
+                                Text(line).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .accessibilityElement(children: .combine)
+                    } header: {
+                        Text("Now Playing")
+                    }
+                }
+
                 Section {
                     Picker("Lossless", selection: $lossless) {
                         ForEach(LosslessPolicy.Mode.allCases) { mode in
                             Text(mode.title).tag(mode.rawValue)
                         }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } header: {
+                    Text("Use Lossless on")
                 } footer: {
-                    Text("Lossless and Hi-Res Lossless songs are about five times larger than others, so choose which networks may use them. Hi-Res Lossless is more than 16-bit or more than 48 kHz.")
+                    Text("Lossless songs are about five times larger, so choose which networks may use them. Songs without a lossless file play as usual.")
+                }
+
+                Section {
+                    if codecs.count > 1 {
+                        Picker("Format", selection: $codec) {
+                            Text("Automatic").tag(LosslessPolicy.automatic)
+                            ForEach(codecs, id: \.self) { name in
+                                Text(AudioQuality.name(name) ?? name).tag(name)
+                            }
+                        }
+                    } else {
+                        LabeledContent("Format", value: AudioQuality.name(codecs.first) ?? "ALAC")
+                    }
+                } footer: {
+                    Text(codecs.count > 1
+                         ? "Applies to the next song you play. Automatic picks the best format your computer can send."
+                         : "Your computer sends every lossless song as ALAC, without losing any quality. You can choose here once it offers more formats.")
+                }
+
+                Section {
+                    explanation("Lossless", "16-bit/48 kHz or lower. The same sound as the original recording.")
+                    explanation("Hi-Res Lossless", "More than 16-bit or more than 48 kHz, up to what the file holds.")
+                } header: {
+                    Text("What the Labels Mean")
                 }
             }
             .navigationTitle("Audio Quality")
@@ -391,7 +435,26 @@ struct AudioQualitySettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func explanation(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.headline)
+            Text(text).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+extension AudioQuality {
+    /// "24-bit/176.4 kHz ALAC", as Apple Music writes it.
+    var formatLine: String? {
+        let codec = Self.name(codec)
+        let parts = [detail, codec == detail ? nil : codec].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 }
 
@@ -451,7 +514,9 @@ struct PlaybackScrubber: View {
             }
             .font(.caption.weight(.medium).monospacedDigit())
             .foregroundStyle(.white.opacity(contrast == .increased ? 0.75 : 0.4))
+            .frame(minHeight: 28)
             .padding(.top, -2)
+            .offset(y: -9)  // closer to the bar, as in Apple Music; the layout below keeps its place
         }
     }
 

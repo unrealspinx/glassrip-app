@@ -302,6 +302,11 @@ struct AlbumView: View {
     @FocusState private var searchFocused: Bool
     @State private var aboutOpen = false
     @State private var scrolled = false
+    /// The colour of the cover's bottom edge, which the page fades from into black.
+    @State private var tint = PageTint.fallback
+    /// The album's animated cover from Apple Music, once it is on the phone.
+    @State private var motion: URL?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var songs: [PageSong] {
         if let results = page?.tracks, !results.isEmpty {
@@ -345,8 +350,10 @@ struct AlbumView: View {
                     footer(all)
                 }
                 .padding(.bottom, 30)
+                .background(alignment: .top) { fade }
             }
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 360 } action: { _, now in scrolled = now }
+            .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, now in scrolled = now }
         }
         .safeAreaInset(edge: .top) { if searching { searchField } }
         .environment(\.colorScheme, .dark)
@@ -359,45 +366,84 @@ struct AlbumView: View {
         .task { await load() }
         .task(id: page?.artwork) {
             guard let image = await PageImages.load(page?.artwork, client: model.client) else { return }
-            art = image
+            show(image)
         }
+        .task(id: page?.title) { await loadMotion() }
     }
 
     // MARK: Parts
 
-    /// As in Apple Music: the artwork as a card, the title and artist centered under it, then Play and Shuffle.
-    private func header(_ shown: [PageSong]) -> some View {
-        VStack(spacing: 4) {
-            AlbumArtwork(image: art)
-                .padding(.horizontal, 40)
-                .padding(.top, 8)
-                .padding(.bottom, 14)
-            titleText
-                .font(.title2.bold())
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            artistLine
-            if let details = details { Text(details).font(.footnote).foregroundStyle(.white.opacity(0.6)) }
-            HStack(spacing: 12) {
-                Button { play(shown, shuffled: false) } label: {
-                    Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 32)
-                }
-                Button { play(shown, shuffled: true) } label: {
-                    Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 32)
+    /// The page behind the songs: the cover's own colour, melting down into black.
+    private var fade: some View {
+        LinearGradient(stops: [.init(color: tint, location: 0), .init(color: tint, location: 0.38),
+                               .init(color: tint.opacity(0.45), location: 0.65), .init(color: .clear, location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: 1150)
+            .animation(.smooth(duration: 0.6), value: tint)
+            .accessibilityHidden(true)
+    }
+
+    /// The cover from edge to edge, 1:1, or Apple Music's animated one, 3:4. Its lower part melts into the page.
+    private var cover: some View {
+        Color.clear
+            .aspectRatio(motion == nil ? 1 : 0.75, contentMode: .fit)
+            .overlay {
+                if let motion {
+                    MotionArtworkView(url: motion, isPlaying: true)
+                } else if let art {
+                    Image(uiImage: art).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.3))
                 }
             }
-            .font(.headline)
-            .foregroundStyle(.white)
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .disabled(shown.isEmpty)
-            .padding(.top, 12)
-            if let about = page?.about, !about.isEmpty { aboutText(about) }
+            .clipped()
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+                                       .init(color: .black.opacity(0.55), location: 0.8), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .accessibilityHidden(true)
+    }
+
+    /// As in Apple Music: the cover fills the top, then the title and artist centered over its fade, Play and
+    /// Shuffle, and the description.
+    private func header(_ shown: [PageSong]) -> some View {
+        VStack(spacing: 0) {
+            cover
+            VStack(spacing: 3) {
+                titleText
+                    .font(.title2.bold())
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                artistLine
+                if let details { Text(details).font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.65)) }
+                HStack(spacing: 12) {
+                    headerButton("Play", "play.fill") { play(shown, shuffled: false) }
+                    headerButton("Shuffle", "shuffle") { play(shown, shuffled: true) }
+                }
+                .disabled(shown.isEmpty)
+                .padding(.top, 16)
+                if let about = page?.about, !about.isEmpty { aboutText(about) }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.top, -52)  // the text sits on the end of the cover's fade
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
+    }
+
+    private func headerButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(.white.opacity(0.16), in: .capsule)
+                .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
     }
 
     /// The title with the explicit mark inside the same text, so the line stays centered when it wraps.
@@ -510,18 +556,19 @@ struct AlbumView: View {
     private var artistLine: some View {
         if artists.count == 1, let one = artists.first {
             Button(one.name) { openArtist(one) }
+                .buttonStyle(.plain)
                 .font(.title3)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(.white.opacity(0.8))
                 .multilineTextAlignment(.center)
-                .frame(minHeight: 36)
+                .frame(minHeight: 30)
         } else {
             Menu(artists.map(\.name).joined(separator: ", ")) {
                 ForEach(artists, id: \.name) { one in Button(one.name) { openArtist(one) } }
             }
             .font(.title3)
-            .foregroundStyle(.white.opacity(0.7))
+            .foregroundStyle(.white.opacity(0.8))
             .multilineTextAlignment(.center)
-            .frame(minHeight: 36)
+            .frame(minHeight: 30)
         }
     }
 
@@ -573,7 +620,7 @@ struct AlbumView: View {
     private func load() async {
         loading = true
         defer { loading = false }
-        if let local = songs.first?.saved { art = PageImages.local(local.artworkURL) }
+        if let local = songs.first?.saved, let image = PageImages.local(local.artworkURL) { show(image) }
         do {
             page = try await model.reach { try await $0.album(title: title, artist: artist, id: id, song: song, duration: duration) }.answer
             problem = nil
@@ -581,26 +628,21 @@ struct AlbumView: View {
             problem = ServerClient.describe(error)
         }
     }
-}
 
-/// The album's artwork as a rounded card with a soft shadow, as Apple Music shows it.
-private struct AlbumArtwork: View {
-    let image: UIImage?
+    private func show(_ image: UIImage) {
+        art = image
+        tint = PageTint.color(of: image)
+    }
 
-    var body: some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Rectangle().fill(.white.opacity(0.08))
-                        .overlay { Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.4)) }
-                }
-            }
-            .clipShape(.rect(cornerRadius: 12))
-            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
-            .frame(maxWidth: 320)
-            .accessibilityHidden(true)
+    /// The animated cover, from Caches or the computer. Reduce Motion keeps the still one.
+    private func loadMotion() async {
+        let name = page?.title ?? title
+        guard !reduceMotion, page != nil, let by = artists.first?.name,
+              let file = AlbumMotionCache.url(album: name, artist: by) else { return }
+        if !Library.exists(file) {
+            guard let client = model.client, let clip = await client.albumMotion(album: name, artist: by), !Task.isCancelled,
+                  (try? clip.write(to: file, options: .atomic)) != nil else { return }
+        }
+        withAnimation(.smooth(duration: 0.5)) { motion = file }
     }
 }

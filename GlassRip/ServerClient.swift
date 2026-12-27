@@ -222,8 +222,8 @@ struct ServerClient {
     /// the audio: ask at `tracks/<key>/motion` for a streamed track, or `jobs/<id>/motion` after a refresh.
     /// `definite` is true when the server answered for sure: a clip, or "this album has no animated artwork".
     /// It is false when the computer couldn't be reached, refused the token or never finished.
-    func motion(_ path: String) async -> (clip: Data?, definite: Bool) {
-        for _ in 0..<40 {
+    func motion(_ path: String, patience: Int = 40) async -> (clip: Data?, definite: Bool) {
+        for _ in 0..<patience {
             guard let (data, response) = try? await URLSession.shared.data(for: request(path, timeout: 20)),
                   let status = (response as? HTTPURLResponse)?.statusCode else { return (nil, false) }
             if status == 200 { return (data, true) }
@@ -263,7 +263,10 @@ struct ServerClient {
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
         if await OpusSupport.playable { body["audio"] = "opus" }  // smaller files; servers before 1.4.4 ignore it
-        if LosslessPolicy.allowedNow { body["lossless"] = true }  // the music folder's file, if one matches, or a source's
+        if LosslessPolicy.allowedNow {
+            body["lossless"] = true  // the music folder's file, if one matches, or a source's
+            if let codec = LosslessPolicy.codec { body["losslessCodec"] = codec }  // servers that send one format ignore it
+        }
         post.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try JSONDecoder().decode(PreparedTrack.self, from: try await send(post))
     }
@@ -295,6 +298,23 @@ struct ServerClient {
     func album(title: String, artist: String?, id: String?, song: String?, duration: Double?) async throws -> AlbumPage {
         try await page("album", ["id": id, "title": title, "artist": artist, "song": song,
                                  "duration": duration.map { String(format: "%.0f", $0) }])
+    }
+
+    /// GET /album/motion: the album's Apple Music animated artwork, or nil when it has none or the computer
+    /// can't be reached. Waits while the computer is still looking.
+    func albumMotion(album: String, artist: String) async -> Data? {
+        for _ in 0..<40 {
+            var get = request("album/motion", timeout: 20)
+            get.url = get.url?.appending(queryItems: [URLQueryItem(name: "album", value: album),
+                                                      URLQueryItem(name: "artist", value: artist)])
+            guard let (data, response) = try? await URLSession.shared.data(for: get),
+                  let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+            if status == 200 { return data }
+            guard status == 202 else { return nil }
+            try? await Task.sleep(for: .seconds(1.5))
+            if Task.isCancelled { return nil }
+        }
+        return nil
     }
 
     private func page<Page: Decodable>(_ path: String, _ fields: [String: String?]) async throws -> Page {

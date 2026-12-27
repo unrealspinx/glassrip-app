@@ -64,6 +64,8 @@ final class AppModel {
     private(set) var downloadKeys: Set<String> = []
     /// Finished streams not downloaded: playable, and downloadable at once, until they drop out.
     private(set) var streamed: [String: Streamed] = [:]
+    /// The lossless formats the computer said it can send when last asked; ALAC until it says otherwise.
+    private(set) var losslessCodecs = ["alac"]
     private(set) var request: PlayRequest?
     private(set) var notice: Notice?
     private(set) var isChecking = false
@@ -422,6 +424,7 @@ final class AppModel {
         downloads[state.key] = download
         saving.insert(item, at: 0)
         download.start()
+        Task { await self.streamMotion(state.key, client: client) }
         return item.track
     }
 
@@ -495,6 +498,7 @@ final class AppModel {
             let (item, download) = try makeDownload(state, client: client)
             prefetches[state.key] = Prefetch(item: item, download: download)
             download.start()
+            Task { await self.streamMotion(state.key, client: client) }
             Diagnostics.log("prefetch \(state.key): sending to iPhone early")
         } catch {
             if !(error is CancellationError) { Diagnostics.log("prefetch failed: \(error.localizedDescription)") }
@@ -508,7 +512,7 @@ final class AppModel {
         if let done = prefetched.done {
             item.received = item.total
             streamed[key] = Streamed(item: item, download: prefetched.download, part: done)
-            if let client { Task { await self.streamMotion(key, client: client) } }
+            if item.track.motionURL == nil, let client { Task { await self.streamMotion(key, client: client) } }
         } else {
             item.received = prefetched.download.progress.received
             saving.insert(item, at: 0)
@@ -562,7 +566,7 @@ final class AppModel {
             item.received = item.total
             streamed[key] = Streamed(item: item, download: download, part: part)  // not saved: Download keeps it
             Diagnostics.log("streamed \(key): complete, \(item.total) bytes, not saved")
-            if let client { Task { await self.streamMotion(key, client: client) } }
+            if item.track.motionURL == nil, let client { Task { await self.streamMotion(key, client: client) } }
             trimStreamed()
             return reload()
         case .failure(let error):
@@ -586,7 +590,9 @@ final class AppModel {
             let saved = try Library.save(audioAt: part, as: item.track.fileName, info: item.track.info,
                                          syncedLyrics: item.syncedLyrics, artwork: item.artwork)
             Diagnostics.log("saved \(key) as \(saved.lastPathComponent), \(item.total) bytes")
-            if let client {
+            if let local = item.track.motionURL, let clip = try? Data(contentsOf: local) {
+                try? Library.saveMotion(clip, for: saved)
+            } else if let client {
                 Task { await self.saveMotion(from: "tracks/\(key)/motion", for: saved, client: client) }
             }
         } catch {
@@ -634,13 +640,19 @@ final class AppModel {
         }
     }
 
-    /// Animated artwork for a streamed song, kept beside its transfer so the player can show it.
+    /// Animated artwork for a song that is streaming or was streamed, kept beside its transfer so the player can
+    /// show it. Asked for as soon as the stream starts: the computer searches while the audio still arrives, so
+    /// the clip is usually there before the song finishes transferring.
     private func streamMotion(_ key: String, client: ServerClient) async {
-        guard let clip = await client.motion("tracks/\(key)/motion").clip, streamed[key] != nil,
+        guard let clip = await client.motion("tracks/\(key)/motion", patience: 80).clip,
+              streamed[key] != nil || saving.contains(where: { $0.track.key == key }) || prefetches[key] != nil,
               let folder = try? Library.incompleteFolder(for: key) else { return }
         let url = folder.appending(path: "motion.mp4")
         guard (try? clip.write(to: url, options: .atomic)) != nil else { return }
+        if let index = saving.firstIndex(where: { $0.track.key == key }) { saving[index].track.motionURL = url }
         streamed[key]?.item.track.motionURL = url
+        prefetches[key]?.item.track.motionURL = url
+        Diagnostics.log("motion \(key): ready for the player")
         reload()
     }
 
@@ -746,8 +758,21 @@ final class AppModel {
         }
     }
 
+    /// Songs whose partial files can't be cleared: playing now, or still arriving.
+    var keysInUse: Set<String> {
+        var keys = Set(downloads.keys).union(prefetches.keys)
+        if let playing = player.current?.key { keys.insert(playing) }
+        return keys
+    }
+
+    /// Deletes every partial file and every finished stream that wasn't downloaded, except the song playing now
+    /// and any transfer still arriving.
     func clearIncomplete() {
-        Library.clearIncomplete(keeping: Set(downloads.keys).union(prefetches.keys).union(streamed.keys))
+        let inUse = keysInUse
+        for key in streamed.keys where !inUse.contains(key) { streamed[key] = nil }
+        Library.clearIncomplete(keeping: inUse)
+        reload()
+        Diagnostics.log("cleared incomplete downloads")
     }
 
     // MARK: Connection test
@@ -776,6 +801,7 @@ final class AppModel {
             ]
             let details = found.compactMap { $0 }.joined(separator: " · ")
             let features = info["features"] as? [String] ?? []
+            losslessCodecs = (info["losslessCodecs"] as? [String]) ?? ["alac"]
             if !features.contains("stream") {
                 connectionNotice = Notice(kind: .warning, message: "Connected, but this server is too old to stream. Update it on your computer as the README describes.",
                                           detail: details)
