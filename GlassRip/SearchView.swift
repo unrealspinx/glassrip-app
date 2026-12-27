@@ -64,6 +64,7 @@ struct SearchTab: View {
                     resultsSection
                 }
             }
+            .listStyle(.plain)
             .navigationTitle("Search")
             .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
             .tint(.blue)  // the tab bar's tint is black or white, like Apple Music; buttons in the list stay blue
@@ -145,7 +146,7 @@ struct SearchTab: View {
         } else if hasServer {
             Section {
                 ContentUnavailableView("Play anything", systemImage: "music.magnifyingglass",
-                                       description: Text("Search for a song or paste a link. It plays as soon as your computer has it ready and is saved on this iPhone while it plays."))
+                                       description: Text("Search for a song or paste a link. It plays as soon as your computer has it ready."))
             }
         }
     }
@@ -200,20 +201,9 @@ struct SearchTab: View {
             Section {
                 ForEach(results) { result in
                     ResultRow(result: result, state: state(of: result), client: model.client,
-                              isCurrent: model.player.current?.key == result.key) {
-                        remember(text)
-                        model.play(result, in: results)
-                    }
-                    .contextMenu {
-                        Button("Play", systemImage: "play") {
-                            remember(text)
-                            model.play(result, in: results)
-                        }
-                        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.result(result), next: true) }
-                        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.result(result), next: false) }
-                        GoToButtons(album: MusicPage.albumPage(of: result), artists: MusicPage.artistPages(of: result)) { openPage($0) }
-                        Button("Copy Link", systemImage: "link") { UIPasteboard.general.string = result.url }
-                    }
+                              isCurrent: model.player.current?.key == result.key, isPlaying: model.player.isPlaying,
+                              play: { play(result) }, menu: { menu(result) })
+                    .contextMenu { menu(result) }
                 }
             } header: {
                 HStack {
@@ -228,6 +218,20 @@ struct SearchTab: View {
             }
             .opacity(resultsQuery == request ? 1 : 0.6)
         }
+    }
+
+    private func play(_ result: SearchResult) {
+        remember(text)
+        model.play(result, in: results)
+    }
+
+    @ViewBuilder
+    private func menu(_ result: SearchResult) -> some View {
+        Button("Play", systemImage: "play") { play(result) }
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.result(result), next: true) }
+        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.result(result), next: false) }
+        GoToButtons(album: MusicPage.albumPage(of: result), artists: MusicPage.artistPages(of: result)) { openPage($0) }
+        Button("Copy Link", systemImage: "link") { UIPasteboard.general.string = result.url }
     }
 
     /// The same search on YouTube, offered when JioSaavn alone was asked and had nothing.
@@ -339,57 +343,69 @@ struct StateLabel: View {
     }
 }
 
-private struct ResultRow: View {
+private struct ResultRow<MenuItems: View>: View {
     let result: SearchResult
     let state: StateLabel.Kind
     let client: ServerClient?
     let isCurrent: Bool
+    let isPlaying: Bool
     let play: () -> Void
+    @ViewBuilder let menu: () -> MenuItems
 
     var body: some View {
-        Button(action: play) {
-            HStack(spacing: 12) {
-                RemoteArtwork(path: result.artwork, client: client, size: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(result.displayTitle)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                            .rowLineLimit(2)
-                        if result.explicit == true {
-                            Image(systemName: "e.square.fill")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Explicit")
-                        }
+        HStack(spacing: 4) {
+            Button(action: play) { label }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Plays this track")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            if state == .preparing {
+                ProgressView()
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)  // the row already says "Preparing…"
+            } else {
+                RowMenu(title: result.displayTitle, items: menu)
+            }
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: 12) {
+            RemoteArtwork(path: result.artwork, client: client, size: 48, cornerRadius: 6)
+                .overlay { if isCurrent { PlayingMark(isPlaying: isPlaying) } }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(result.displayTitle)
+                        .font(.body)
+                        .rowLineLimit(1)
+                    if result.explicit == true {
+                        Image(systemName: "e.square.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Explicit")
+                    }
+                }
+                HStack(spacing: 5) {
+                    if state == .computer {
+                        // Most results: a small sign instead of a third line on every row.
+                        Image(systemName: "desktopcomputer")
+                            .font(.caption)
+                            .accessibilityLabel("Computer required")
                     }
                     Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .rowLineLimit(2)
+                        .rowLineLimit(1)
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                if state != .computer {
                     StateLabel(state: state)
                         .font(.caption)
                         .labelStyle(CompactLabelStyle())
                 }
-                Spacer(minLength: 4)
-                if state == .preparing {
-                    ProgressView()
-                        .frame(width: 44, height: 44)
-                        .accessibilityHidden(true)  // the row already says "Preparing…"
-                } else {
-                    Image(systemName: isCurrent ? "speaker.wave.2.fill" : "play.fill")
-                        .font(.title3)
-                        .foregroundStyle(.tint)
-                        .frame(width: 44, height: 44)
-                        .accessibilityHidden(true)
-                }
             }
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Plays this track")
-        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .contentShape(Rectangle())
     }
 
     private var subtitle: String {

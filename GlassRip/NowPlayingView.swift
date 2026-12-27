@@ -15,6 +15,8 @@ struct NowPlayingView: View {
     @Environment(\.openPage) private var openPage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffset: CGFloat = 0
+    /// The cover and title move between the artwork and the small header above the lyrics and the queue.
+    @Namespace private var pieces
     @State private var confirmDelete = false
     @State private var updateError: Notice?
     /// The quality card opened from the Lossless badge, and the setting opened from that card.
@@ -96,6 +98,7 @@ struct NowPlayingView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: shown)
+        .clipShape(.rect(cornerRadius: min(dragOffset, 55), style: .continuous))  // like the screen's corners while it is pulled down
         .ignoresSafeArea()
     }
 
@@ -122,14 +125,18 @@ struct NowPlayingView: View {
                     HStack(spacing: 28) {
                         upper(track)
                         VStack(spacing: 0) {
-                            if shown == .artwork { titleRow(track) }
+                            if shown == .artwork { titleRow(track).morphing("title", in: pieces, properties: .position, anchor: .leading) }
                             controls(track)
                         }
                     }
                 } else {
                     VStack(spacing: 0) {
                         upper(track)
-                        if shown == .artwork { titleRow(track).padding(.bottom, 21) }
+                        if shown == .artwork {
+                            titleRow(track)
+                                .morphing("title", in: pieces, properties: .position, anchor: .leading)
+                                .padding(.bottom, 21)
+                        }
                         controls(track)
                     }
                 }
@@ -153,7 +160,7 @@ struct NowPlayingView: View {
                 GeometryReader { geometry in
                     // The artwork reaches slightly past the controls, as wide as the space allows.
                     let side = max(0, min(geometry.size.width + 15, geometry.size.height - 36))
-                    ArtworkView(url: track.artworkURL, size: side, cornerRadius: 9)
+                    ArtworkView(url: track.artworkURL, size: side, cornerRadius: 9, morph: pieces)
                         .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
                         .scaleEffect(player.isPlaying ? 1 : 0.8)
                         .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.25), value: player.isPlaying)
@@ -178,11 +185,12 @@ struct NowPlayingView: View {
     private func compactHeader(_ track: Track) -> some View {
         HStack(spacing: 12) {
             Button { show(.artwork) } label: {
-                ArtworkView(url: track.artworkURL, size: 72, cornerRadius: 8)
+                ArtworkView(url: track.artworkURL, size: 72, cornerRadius: 8, morph: pieces)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Show artwork")
             titleRow(track)
+                .morphing("title", in: pieces, properties: .position, anchor: .leading)
         }
     }
 
@@ -559,36 +567,46 @@ private struct FavoriteButton: View {
 
 // MARK: - Backdrop
 
-/// A dark gradient in the artwork's average color, dark enough to keep white text readable.
+/// The cover's own colors, blended across the screen as in Apple Music and dark enough to keep white text readable.
 private struct ArtworkBackdrop: View {
     let url: URL?
-    @State private var color = Color(hue: 0.6, saturation: 0.2, brightness: 0.2)
+    @State private var colors = Self.plain
+    private static let plain = [Color](repeating: Color(hue: 0.6, saturation: 0.2, brightness: 0.2), count: 9)
+    private static let points: [SIMD2<Float>] = [[0, 0], [0.5, 0], [1, 0],
+                                                 [0, 0.5], [0.5, 0.5], [1, 0.5],
+                                                 [0, 1], [0.5, 1], [1, 1]]
 
     var body: some View {
-        ZStack {
-            Color.black
-            LinearGradient(colors: [color, color.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-        }
-        .animation(.easeInOut(duration: 0.5), value: color)
-        .task(id: url) { color = Self.average(url) ?? Color(hue: 0.6, saturation: 0.2, brightness: 0.2) }
+        MeshGradient(width: 3, height: 3, points: Self.points, colors: colors)
+            .animation(.easeInOut(duration: 0.5), value: colors)
+            .task(id: url) {
+                guard let url else { return colors = Self.plain }
+                let found = await Task.detached(priority: .userInitiated) { Self.palette(url) }.value
+                if !Task.isCancelled { colors = found ?? Self.plain }
+            }
     }
 
-    private static func average(_ url: URL?) -> Color? {
-        guard let url, let image = UIImage(contentsOfFile: url.path(percentEncoded: false))?.cgImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        let drawn = pixel.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+    /// The cover shrunk to three by three colors, from the top left.
+    private nonisolated static func palette(_ url: URL) -> [Color]? {
+        guard let image = ArtworkView.read(url, pixels: 48)?.cgImage else { return nil }
+        var pixels = [UInt8](repeating: 0, count: 36)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 3, height: 3, bitsPerComponent: 8, bytesPerRow: 12,
                                           space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 3, height: 3))
             return true
         }
         guard drawn else { return nil }
-        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
-        UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
-            .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
-        return Color(hue: hue, saturation: min(saturation, 0.7), brightness: min(max(brightness * 0.6, 0.14), 0.26))
+        return (0..<9).map { index -> Color in
+            let start = index * 4
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+            UIColor(red: CGFloat(pixels[start]) / 255, green: CGFloat(pixels[start + 1]) / 255,
+                    blue: CGFloat(pixels[start + 2]) / 255, alpha: 1)
+                .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+            return Color(hue: hue, saturation: min(saturation, 0.75), brightness: min(max(brightness * 0.6, 0.14), 0.36))
+        }
     }
 }
 

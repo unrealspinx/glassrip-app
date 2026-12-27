@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -180,7 +181,7 @@ struct ContentView: View {
 
 // MARK: - Home and Library
 
-/// Home shows what is saving and the five most recent songs; Library lists every saved song.
+/// Home shows what is downloading and shelves of recent songs and albums; Library lists every saved song.
 private struct LibraryTab: View {
     let model: AppModel
     let isHome: Bool
@@ -207,11 +208,20 @@ private struct LibraryTab: View {
                 List {
                     updateStatus
                     savingSection
-                    songs("Recently Added", Array(model.tracks.prefix(5)), queue: model.tracks)
-                    if model.tracks.count > 5 {
-                        Button("See All \(model.tracks.count) Songs", systemImage: "square.stack", action: showLibrary)
+                    if model.tracks.isEmpty {
+                        songs([])
+                    } else {
+                        Shelf(title: "Recently Added", open: showLibrary) {
+                            ForEach(model.tracks.prefix(12)) { songTile($0) }
+                        }
+                        if !albums.isEmpty {
+                            Shelf(title: "Albums", open: nil) {
+                                ForEach(albums.prefix(12)) { albumTile($0) }
+                            }
+                        }
                     }
                 }
+                .listStyle(.plain)
                 .navigationTitle("Home")
                 .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
                 .libraryChrome(openSettings: openSettings, reload: model.reload)
@@ -220,8 +230,9 @@ private struct LibraryTab: View {
                 List {
                     updateStatus
                     if search.isEmpty { savingSection }
-                    songs("Songs", filtered, queue: filtered, isSearching: !search.isEmpty)
+                    songs(filtered, isSearching: !search.isEmpty)
                 }
+                .listStyle(.plain)
                 .navigationTitle("Library")
                 .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
                 .searchable(text: $search, prompt: "Search library")
@@ -269,11 +280,88 @@ private struct LibraryTab: View {
         }
     }
 
-    private func songs(_ title: String, _ tracks: [Track], queue: [Track], isSearching: Bool = false) -> some View {
-        LibrarySection(title: title, tracks: tracks, isSearching: isSearching, player: model.player, favorites: favorites,
-                       play: { model.play($0, in: queue) }, openPlayer: openPlayer,
-                       delete: { model.delete($0) }, showSearch: showSearch, updateDetails: updateDetails,
-                       enqueue: { model.enqueue(.saved($0), next: $1) })
+    private func songs(_ tracks: [Track], isSearching: Bool = false) -> some View {
+        LibrarySection(model: model, tracks: tracks, isSearching: isSearching, favorites: favorites,
+                       openPlayer: openPlayer, showSearch: showSearch, updateDetails: updateDetails)
+    }
+
+    /// The newest saved song of each album.
+    private var albums: [Track] {
+        var seen = Set<String>()
+        return model.tracks.filter { track in
+            guard let album = track.album, !album.isEmpty else { return false }
+            let artist = track.info.albumArtist ?? track.info.artists?.first ?? ""
+            return seen.insert((album + "\n" + artist).lowercased()).inserted
+        }
+    }
+
+    private func songTile(_ track: Track) -> some View {
+        let play = { model.play(track, in: model.tracks) }
+        return Button {
+            if model.player.isCurrent(track) { openPlayer(.artwork) } else { play() }
+        } label: {
+            AlbumTile(title: track.title, subtitle: track.artist, path: nil, localArtwork: track.artworkURL, client: model.client)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(model.player.isCurrent(track) ? "Opens the player" : "Plays this track")
+        .contextMenu {
+            SongMenu(model: model, track: track, play: play, openPlayer: openPlayer, updateDetails: updateDetails)
+        }
+    }
+
+    private func albumTile(_ track: Track) -> some View {
+        Button {
+            if let page = MusicPage.albumPage(of: track) { path.append(page) }
+        } label: {
+            AlbumTile(title: track.album ?? "", subtitle: track.info.albumArtist ?? track.info.artists?.first,
+                      path: nil, localArtwork: track.artworkURL, client: model.client)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the album")
+    }
+}
+
+/// A title above a row of covers that scrolls sideways, like the ones on Apple Music's Home.
+private struct Shelf<Tiles: View>: View {
+    let title: String
+    var open: (() -> Void)?
+    @ViewBuilder let tiles: () -> Tiles
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Group {
+                if let open {
+                    Button(action: open) {
+                        HStack(spacing: 5) {
+                            Text(title)
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Shows all songs")
+                } else {
+                    Text(title)
+                }
+            }
+            .font(.title3.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+            .padding(.horizontal, 20)
+
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 14) { tiles() }
+                    .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+        }
+        .padding(.vertical, 10)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -369,18 +457,14 @@ struct NoticeView: View {
 // MARK: - Library
 
 private struct LibrarySection: View {
-    let title: String
+    let model: AppModel
     let tracks: [Track]
     let isSearching: Bool
-    let player: Player
     let favorites: String
-    let play: (Track) -> Void
     let openPlayer: (NowPlayingView.Panel) -> Void
-    let delete: (Track) -> Void
     let showSearch: () -> Void
     let updateDetails: (Track) -> Void
-    let enqueue: (Track, Bool) -> Void
-    @Environment(\.openPage) private var openPage
+    private var player: Player { model.player }
 
     var body: some View {
         Section {
@@ -391,11 +475,12 @@ private struct LibrarySection: View {
                     ContentUnavailableView {
                         Label("Nothing saved yet", systemImage: "music.note.list")
                     } description: {
-                        Text("Search for a song and play it. Everything you play is saved here automatically and plays even when your computer is off.")
+                        Text("Search for a song and play it, then choose Download in the player's ··· menu. Downloaded songs play even when your computer is off.")
                     } actions: {
                         Button("Search", action: showSearch)
                             .buttonStyle(.glassProminent)
                     }
+                    .listRowSeparator(.hidden)
                 }
             }
             ForEach(tracks) { track in
@@ -406,60 +491,68 @@ private struct LibrarySection: View {
                          open: {
                              if player.isCurrent(track) { openPlayer(.artwork) } else { play(track) }
                          },
-                         togglePlay: {
-                             if player.isCurrent(track) { player.togglePlayPause() } else { play(track) }
-                         })
+                         menu: { menu(track) })
                     .swipeActions(edge: .trailing) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { delete(track) }
+                        Button("Delete", systemImage: "trash", role: .destructive) { model.delete(track) }
                     }
-                    .contextMenu {
-                        Button("Play", systemImage: "play") { play(track) }
-                        Button("Play with Lyrics", systemImage: "quote.bubble") {
-                            if !player.isCurrent(track) { play(track) }
-                            openPlayer(.lyrics)
-                        }
-                        .disabled(!track.hasLyrics)
-                        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { enqueue(track, true) }
-                        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { enqueue(track, false) }
-                        GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
-                        Button("Update Details", systemImage: "arrow.clockwise") { updateDetails(track) }
-                        ShareLink(item: track.audioURL)
-                        Button("Delete", systemImage: "trash", role: .destructive) { delete(track) }
-                    }
+                    .contextMenu { menu(track) }
             }
-        } header: {
-            if !tracks.isEmpty { Text(title) }
         }
+    }
+
+    private func play(_ track: Track) { model.play(track, in: tracks) }
+
+    private func menu(_ track: Track) -> some View {
+        SongMenu(model: model, track: track, play: { play(track) }, openPlayer: openPlayer, updateDetails: updateDetails)
     }
 }
 
-private struct TrackRow: View {
+/// What can be done with a saved song, for its ··· button and for touching and holding it.
+private struct SongMenu: View {
+    let model: AppModel
+    let track: Track
+    let play: () -> Void
+    let openPlayer: (NowPlayingView.Panel) -> Void
+    let updateDetails: (Track) -> Void
+    @Environment(\.openPage) private var openPage
+
+    var body: some View {
+        Button("Play", systemImage: "play", action: play)
+        Button("Play with Lyrics", systemImage: "quote.bubble") {
+            if !model.player.isCurrent(track) { play() }
+            openPlayer(.lyrics)
+        }
+        .disabled(!track.hasLyrics)
+        Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: true) }
+        Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: false) }
+        GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
+        Button("Update Details", systemImage: "arrow.clockwise") { updateDetails(track) }
+        ShareLink(item: track.audioURL)
+        Button("Delete", systemImage: "trash", role: .destructive) { model.delete(track) }
+    }
+}
+
+private struct TrackRow<MenuItems: View>: View {
     let track: Track
     let isCurrent: Bool
     let isPlaying: Bool
     let isFavorite: Bool
     let open: () -> Void
-    let togglePlay: () -> Void
+    @ViewBuilder let menu: () -> MenuItems
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 12) {
-                    ArtworkView(url: track.artworkURL, size: 52)
+                    ArtworkView(url: track.artworkURL, size: 48, cornerRadius: 6)
+                        .overlay { if isCurrent { PlayingMark(isPlaying: isPlaying) } }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
-                            .rowLineLimit(2)
+                            .font(.body)
+                            .rowLineLimit(1)
                         if let artist = track.artist {
                             Text(artist)
                                 .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .rowLineLimit(1)
-                        }
-                        if let album = track.album {
-                            Text(album)
-                                .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .rowLineLimit(1)
                         }
@@ -478,16 +571,45 @@ private struct TrackRow: View {
             .accessibilityHint(isCurrent ? "Opens the player" : "Plays this track")
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
 
-            Button(action: togglePlay) {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.tint)
-            .accessibilityLabel(isPlaying ? "Pause \(track.title)" : "Play \(track.title)")
+            RowMenu(title: track.title, items: menu)
         }
+    }
+}
+
+/// The ··· button at the end of a song's row.
+struct RowMenu<Items: View>: View {
+    let title: String
+    @ViewBuilder let items: () -> Items
+
+    var body: some View {
+        Menu(content: items) {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel("More for \(title)")
+    }
+}
+
+/// Moving bars over the cover of the song that is playing.
+struct PlayingMark: View {
+    let isPlaying: Bool
+    var cornerRadius: CGFloat = 6
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+            Image(systemName: "waveform")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .symbolEffect(.variableColor.iterative, isActive: isPlaying && !reduceMotion)
+        }
+        .clipShape(.rect(cornerRadius: cornerRadius))
+        .accessibilityHidden(true)
     }
 }
 
@@ -522,38 +644,107 @@ private extension View {
     }
 }
 
+/// Counts artwork files replaced while the app runs, so covers on screen load again.
+@MainActor @Observable
+final class ArtworkChanges {
+    static let shared = ArtworkChanges()
+    var count = 0
+}
+
+/// A saved song's cover, read at the size it is shown and away from the main thread, so lists scroll smoothly.
 struct ArtworkView: View {
     let url: URL?
     var size: CGFloat
     var cornerRadius: CGFloat = 10
-    private static let cache = NSCache<NSURL, UIImage>()
+    /// Set where the same cover appears at two sizes, so it moves between them.
+    var morph: Namespace.ID?
+    @State private var loaded: Loaded?
+    private static let small = NSCache<NSURL, UIImage>()
+    private static let large = NSCache<NSURL, UIImage>()
+
+    private struct Loaded {
+        let url: URL
+        let image: UIImage?
+    }
+
+    private struct Request: Hashable {
+        let url: URL?
+        let isLarge: Bool
+        let changes: Int
+    }
 
     /// Call after replacing a track's artwork file.
-    static func forget(_ audio: URL) {
-        for url in Library.artworkURLs(for: audio) { cache.removeObject(forKey: url as NSURL) }
+    @MainActor static func forget(_ audio: URL) {
+        for url in Library.artworkURLs(for: audio) {
+            small.removeObject(forKey: url as NSURL)
+            large.removeObject(forKey: url as NSURL)
+        }
+        ArtworkChanges.shared.count += 1
     }
+
+    private var isLarge: Bool { size > 200 }
 
     private var image: UIImage? {
         guard let url else { return nil }
-        if let cached = Self.cache.object(forKey: url as NSURL) { return cached }
-        guard let image = UIImage(contentsOfFile: url.path(percentEncoded: false)) else { return nil }
-        Self.cache.setObject(image, forKey: url as NSURL)
-        return image
+        let key = url as NSURL
+        let exact = isLarge ? Self.large.object(forKey: key) : Self.small.object(forKey: key)
+        if let exact { return exact }
+        if let loaded, loaded.url == url, let image = loaded.image { return image }
+        return isLarge ? Self.small.object(forKey: key) : Self.large.object(forKey: key)
     }
 
     var body: some View {
-        Group {
-            if let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ArtworkPlaceholder(size: size)
+        Color.clear
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else if url == nil || loaded?.url == url {
+                    ArtworkPlaceholder(size: size)
+                } else {
+                    Rectangle().fill(.quaternary)  // still loading
+                }
             }
+            .clipShape(.rect(cornerRadius: cornerRadius))
+            .morphing("cover", in: morph)
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+            .task(id: Request(url: url, isLarge: isLarge, changes: ArtworkChanges.shared.count)) { await load() }
+    }
+
+    private func load() async {
+        guard let url else { return }
+        let cache = isLarge ? Self.large : Self.small
+        guard cache.object(forKey: url as NSURL) == nil else { return }
+        let pixels = isLarge ? 1400 : 640
+        let image = await Task.detached(priority: .userInitiated) { Self.read(url, pixels: pixels) }.value
+        guard !Task.isCancelled else { return }
+        if let image { cache.setObject(image, forKey: url as NSURL) }
+        loaded = Loaded(url: url, image: image)
+    }
+
+    nonisolated static func read(_ url: URL, pixels: Int) -> UIImage? {
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: pixels]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+}
+
+extension View {
+    /// Moves this view to and from the one with the same name when one replaces the other.
+    @ViewBuilder
+    func morphing(_ name: String, in space: Namespace.ID?, properties: MatchedGeometryProperties = .frame,
+                  anchor: UnitPoint = .center) -> some View {
+        if let space {
+            matchedGeometryEffect(id: name, in: space, properties: properties, anchor: anchor)
+        } else {
+            self
         }
-        .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: cornerRadius))
-        .accessibilityHidden(true)
     }
 }
 
@@ -603,7 +794,9 @@ struct RemoteArtwork: View {
                 return
             }
             image = nil
-            guard let client, let data = try? await client.data(path: path), let loaded = UIImage(data: data) else { return }
+            guard let client, let data = try? await client.data(path: path), let raw = UIImage(data: data) else { return }
+            let loaded = await raw.byPreparingForDisplay() ?? raw  // decoded away from the main thread
+            guard !Task.isCancelled else { return }
             Self.cache.setObject(loaded, forKey: path as NSString)
             image = loaded
         }

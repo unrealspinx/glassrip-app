@@ -158,6 +158,7 @@ private struct PlaybackBar: View {
             Button(player.isPlaying ? "Pause" : "Play",
                    systemImage: player.isPlaying ? "pause.fill" : "play.fill",
                    action: player.togglePlayPause)
+                .contentTransition(.symbolEffect(.replace))
                 .font(.title3)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
