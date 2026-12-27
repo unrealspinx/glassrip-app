@@ -231,7 +231,7 @@ struct LosslessBadge: View {
     let quality: AudioQuality
     /// Opens the details card, as tapping the badge does in Apple Music.
     var onTap: () -> Void = {}
-    @ScaledMetric(relativeTo: .caption2) private var textSize: CGFloat = 10
+    @ScaledMetric(relativeTo: .caption2) private var textSize: CGFloat = 11
 
     var body: some View {
         if let badge = quality.losslessBadge {
@@ -333,7 +333,7 @@ struct AudioQualityCard: View {
                 Text("Audio Quality Settings")
                     .font(.body)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(.white.opacity(0.14), in: .capsule)
+                    .background(.white.opacity(0.16), in: .capsule)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -352,7 +352,8 @@ struct AudioQualityCard: View {
         .foregroundStyle(.white)
         .padding(18)
         .frame(maxWidth: 292)
-        .background(Color(white: 0.16).opacity(0.94), in: .rect(cornerRadius: 30, style: .continuous))
+        .background(.thinMaterial, in: .rect(cornerRadius: 30, style: .continuous))  // lightly frosted, untinted, as in Apple Music
+        .environment(\.colorScheme, .dark)
         .overlay { RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.08)) }
         .padding(.horizontal, 24)
         .accessibilityElement(children: .contain)
