@@ -138,6 +138,23 @@ struct SearchArtist: Decodable, Hashable {
     var image: String?
 }
 
+/// GET /search/artist also names the album called what was searched, the explicit edition when there is one.
+struct SearchAlbum: Decodable, Hashable {
+    var id: String?
+    var title: String
+    var artist: String?
+    var year: String?
+    var kind: String?
+    var explicit: Bool?
+    var image: String?
+}
+
+/// The artist and the album a search names, each nil when there is none.
+struct SearchHits: Decodable, Hashable {
+    var artist: SearchArtist?
+    var album: SearchAlbum?
+}
+
 /// An HTTPS source the computer asks for audio, as GET /sources describes it. Its manifest URL stays on the computer.
 struct AudioSource: Decodable, Identifiable, Equatable {
     struct Status: Decodable, Equatable {
@@ -210,12 +227,11 @@ struct ServerClient {
         return try JSONDecoder().decode(SearchAnswer.self, from: try await send(get))
     }
 
-    /// The artist called exactly `query`, or nil. Servers before 1.5.1 answer 404.
-    func searchArtist(_ query: String) async throws -> SearchArtist? {
-        struct Answer: Decodable { var artist: SearchArtist? }
+    /// The artist and the album called `query`. Servers before 1.5.1 answer 404; before 1.6.4 they name no album.
+    func searchHits(_ query: String) async throws -> SearchHits {
         var get = request("search/artist", timeout: 20)
         get.url = get.url?.appending(queryItems: [URLQueryItem(name: "q", value: query)])
-        return try JSONDecoder().decode(Answer.self, from: try await send(get)).artist
+        return try JSONDecoder().decode(SearchHits.self, from: try await send(get))
     }
 
     /// The album's animated artwork as MP4, or nil if there is none. The computer looks for it after preparing
@@ -302,11 +318,13 @@ struct ServerClient {
 
     /// GET /album/motion: the album's Apple Music animated artwork, or nil when it has none or the computer
     /// can't be reached. Waits while the computer is still looking.
-    func albumMotion(album: String, artist: String) async -> Data? {
+    func albumMotion(album: String, artist: String, single: String? = nil, duration: Double? = nil) async -> Data? {
         for _ in 0..<40 {
             var get = request("album/motion", timeout: 20)
-            get.url = get.url?.appending(queryItems: [URLQueryItem(name: "album", value: album),
-                                                      URLQueryItem(name: "artist", value: artist)])
+            var items = [URLQueryItem(name: "album", value: album), URLQueryItem(name: "artist", value: artist)]
+            if let single { items.append(URLQueryItem(name: "single", value: single)) }
+            if let duration { items.append(URLQueryItem(name: "duration", value: String(duration))) }
+            get.url = get.url?.appending(queryItems: items)
             guard let (data, response) = try? await URLSession.shared.data(for: get),
                   let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
             if status == 200 { return data }

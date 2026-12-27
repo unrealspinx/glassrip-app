@@ -16,8 +16,8 @@ struct SearchTab: View {
     @State private var searchNotice: Notice?
     @State private var sourceNotice: String?
     /// The artist named exactly what was searched, shown above the songs, and the search it belongs to.
-    @State private var artistHit: SearchArtist?
-    @State private var artistQuery = ""
+    @State private var hits: SearchHits?
+    @State private var hitsQuery = ""
     /// What was last searched for: the same text again means the source changed, not that someone is typing.
     @State private var lastText = ""
     @State private var waiting = false
@@ -162,7 +162,10 @@ struct SearchTab: View {
 
     @ViewBuilder
     private var resultsSection: some View {
-        if let artistHit, artistQuery == request, searchNotice == nil {
+        if let album = hits?.album, hitsQuery == request, searchNotice == nil {
+            Section { albumCard(album) }
+        }
+        if let artistHit = hits?.artist, hitsQuery == request, searchNotice == nil {
             Section {
                 NavigationLink(value: MusicPage.artist(name: artistHit.name, id: artistHit.id, song: nil)) {
                     HStack(spacing: 12) {
@@ -287,7 +290,7 @@ struct SearchTab: View {
             submitted = false
         }
         guard !Task.isCancelled else { return Diagnostics.log("search: replaced before sending") }
-        async let artist = findArtist(text)  // side by side with the songs; it takes a few seconds longer
+        async let named = findHits(text)  // side by side with the songs; it takes a few seconds longer
         do {
             Diagnostics.log("search: sending")
             let place = source
@@ -306,16 +309,43 @@ struct SearchTab: View {
         }
         resultsQuery = asked
         isSearching = false
-        let hit = await artist
+        let found = await named
         guard !Task.isCancelled else { return }
-        artistHit = hit
-        artistQuery = asked
+        hits = found
+        hitsQuery = asked
     }
 
-    /// Nil when no artist has that name, or the computer is older than 1.5.1 or couldn't look.
-    private func findArtist(_ text: String) async -> SearchArtist? {
+    private func albumCard(_ album: SearchAlbum) -> some View {
+        NavigationLink(value: MusicPage.album(title: album.title, artist: album.artist, id: album.id, song: nil, duration: nil)) {
+            HStack(spacing: 12) {
+                RemoteArtwork(path: album.image, client: model.client, size: 64, cornerRadius: 8)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(album.title)
+                            .font(.body.weight(.semibold))
+                            .lineLimit(2)
+                        if album.explicit == true {
+                            Image(systemName: "e.square.fill")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Explicit")
+                        }
+                    }
+                    Text([album.kind ?? "Album", album.artist, album.year].compactMap { $0 }.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the album")
+    }
+
+    /// Nil when the computer is older than 1.5.1 or couldn't look.
+    private func findHits(_ text: String) async -> SearchHits? {
         do {
-            return try await model.reach { try await $0.searchArtist(text) }.answer
+            return try await model.reach { try await $0.searchHits(text) }.answer
         } catch {
             Diagnostics.log("artist search: \(error.localizedDescription)")
             return nil

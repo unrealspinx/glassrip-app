@@ -361,46 +361,43 @@ struct PageActions: View {
     /// The round button's symbol and spoken name.
     var plusSymbol = "plus"
     var plusLabel = "Download All"
-    /// Play's text and triangle, in the page's colour on the white button as in Apple Music.
-    var playColor: Color = .black
     let play: (_ shuffled: Bool) -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            Button { play(true) } label: {
-                Image(systemName: "shuffle")
-                    .font(.title3.weight(.semibold))
-                    .frame(width: 50, height: 50)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .accessibilityLabel("Shuffle")
-
+        // Exactly 44 points high: the glass button styles add their own padding and came out much bigger.
+        HStack(spacing: 12) {
+            round("shuffle", "Shuffle") { play(true) }
             Button { play(false) } label: {
                 Label("Play", systemImage: "play.fill")
-                    .font(.title3.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)  // the button keeps its size at the largest text sizes
-                    .foregroundStyle(playColor)
-                    .frame(width: 150, height: 50)
+                    .foregroundStyle(.black)
+                    .frame(width: 116, height: 44)
+                    .background(.white, in: .capsule)
+                    .contentShape(.capsule)
             }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-            .tint(.white)
-
+            .buttonStyle(.plain)
             if let plus {
-                Button(action: plus) {
-                    Image(systemName: plusSymbol)
-                        .font(.title3.weight(.semibold))
-                        .frame(width: 50, height: 50)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .disabled(!plusEnabled)
-                .accessibilityLabel(plusLabel)
+                round(plusSymbol, plusLabel, action: plus)
+                    .disabled(!plusEnabled)
             }
         }
+        .opacity(enabled ? 1 : 0.5)
         .disabled(!enabled)
+    }
+
+    private func round(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 

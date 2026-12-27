@@ -295,17 +295,20 @@ struct AlbumView: View {
     @State private var page: AlbumPage?
     @State private var problem: Notice?
     @State private var loading = true
-    @State private var art: UIImage?
+    @State private var art: MeltingStill?
     @State private var sort = AlbumSort.standard
     @State private var search = ""
     @State private var searching = false
     @FocusState private var searchFocused: Bool
     @State private var aboutOpen = false
     @State private var scrolled = false
-    /// The colour of the cover's bottom edge, which the page fades from into black.
-    @State private var tint = PageTint.fallback
     /// The album's animated cover from Apple Music, once it is on the phone.
     @State private var motion: URL?
+    /// Its first frame, which the page continues below it.
+    @State private var motionStill: MeltingStill?
+    /// The end of the description's second line, where MORE goes.
+    @ScaledMetric(relativeTo: .subheadline) private var aboutLine: CGFloat = 20
+    @ScaledMetric(relativeTo: .footnote) private var moreWidth: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var songs: [PageSong] {
@@ -340,8 +343,7 @@ struct AlbumView: View {
         let all = songs
         let shown = arranged(all)
         ZStack(alignment: .top) {
-            tint.ignoresSafeArea()  // the cover's colour, all the way down, as in Apple Music
-                .animation(.smooth(duration: 0.6), value: tint)
+            Color.black.ignoresSafeArea()  // never a flat colour made from the cover: it turned tan or brown on many
             ScrollView {
                 VStack(spacing: 14) {
                     header(shown)
@@ -351,6 +353,7 @@ struct AlbumView: View {
                     footer(all)
                 }
                 .padding(.bottom, 30)
+                .background(alignment: .top) { melting }
             }
             .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, now in scrolled = now }
@@ -373,34 +376,26 @@ struct AlbumView: View {
 
     // MARK: Parts
 
-    /// The cover from edge to edge, 1:1, or Apple Music's animated one, 3:4. Its lower part melts into the page.
-    private var cover: some View {
-        Color.clear
-            .aspectRatio(motion == nil ? 1 : 0.75, contentMode: .fit)
-            .overlay {
-                if let motion {
-                    MotionArtworkView(url: motion, isPlaying: true)
-                } else if let art {
-                    Image(uiImage: art).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.3))
-                }
+    /// The cover from edge to edge, 1:1, or the animated one, 3:4, melting down behind the songs into black.
+    private var melting: some View {
+        MeltingArt(still: motion == nil ? art : (motionStill ?? art), ratio: motion == nil ? 1 : 4 / 3,
+                   endDarkness: 1, reach: 2.6) {
+            if let motion {
+                MotionArtworkView(url: motion, isPlaying: true)
+            } else if let art {
+                Image(uiImage: art.image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.3))
             }
-            .clipped()
-            .mask {
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
-                                       .init(color: .black.opacity(0.55), location: 0.8), .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .accessibilityHidden(true)
+        }
     }
 
     /// As in Apple Music: the cover fills the top, then the title and artist centered over its fade, Play and
     /// Shuffle, and the description.
     private func header(_ shown: [PageSong]) -> some View {
         VStack(spacing: 0) {
-            cover
-            VStack(spacing: 3) {
+            Color.clear.aspectRatio(motion == nil ? 1 : 0.75, contentMode: .fit)  // the art lies behind the page
+            VStack(spacing: 0) {
                 titleText
                     .font(.title2.bold())
                     .foregroundStyle(.white)
@@ -411,8 +406,8 @@ struct AlbumView: View {
                 PageActions(enabled: !shown.isEmpty,
                             plus: saveAction,
                             plusEnabled: model.bulk == nil,
-                            plusSymbol: "arrow.down", playColor: tint) { shuffled in play(shown, shuffled: shuffled) }
-                    .padding(.top, 14)
+                            plusSymbol: "arrow.down") { shuffled in play(shown, shuffled: shuffled) }
+                    .padding(.top, 12)
                 if let about = page?.about, !about.isEmpty { aboutText(about) }
                 Divider().overlay(.white.opacity(0.25)).padding(.top, 14)
             }
@@ -455,7 +450,6 @@ struct AlbumView: View {
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.white.opacity(0.85))
-            .padding(.top, 2)
             .accessibilityElement(children: .combine)
         }
     }
@@ -467,14 +461,25 @@ struct AlbumView: View {
             .foregroundStyle(.white.opacity(0.8))
             .lineLimit(aboutOpen ? nil : 2)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .mask {
+                // The text fades out before MORE, whatever art lies behind it.
+                VStack(spacing: 0) {
+                    Rectangle()
+                    if !aboutOpen, about.count > 90 {
+                        HStack(spacing: 0) {
+                            Rectangle()
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 28)
+                            Color.clear.frame(width: moreWidth)
+                        }
+                        .frame(height: aboutLine)
+                    }
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if !aboutOpen, about.count > 90 {
                     Text("MORE")
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.white)
-                        .padding(.leading, 28)
-                        .background(LinearGradient(stops: [.init(color: tint.opacity(0), location: 0), .init(color: tint, location: 0.35)],
-                                                   startPoint: .leading, endPoint: .trailing))
                         .accessibilityHidden(true)
                 }
             }
@@ -569,7 +574,7 @@ struct AlbumView: View {
                 .font(.title3)
                 .foregroundStyle(.white.opacity(0.8))
                 .multilineTextAlignment(.center)
-                .frame(minHeight: 30)
+                .contentShape(Rectangle().inset(by: -9))  // easy to tap without spreading the lines
         } else {
             Menu(artists.map(\.name).joined(separator: ", ")) {
                 ForEach(artists, id: \.name) { one in Button(one.name) { openArtist(one) } }
@@ -577,7 +582,7 @@ struct AlbumView: View {
             .font(.title3)
             .foregroundStyle(.white.opacity(0.8))
             .multilineTextAlignment(.center)
-            .frame(minHeight: 30)
+            .contentShape(Rectangle().inset(by: -9))
         }
     }
 
@@ -639,8 +644,7 @@ struct AlbumView: View {
     }
 
     private func show(_ image: UIImage) {
-        art = image
-        tint = PageTint.color(of: image)
+        art = MeltingStill(image)
     }
 
     /// The animated cover, from Caches or the computer. Reduce Motion keeps the still one.
@@ -649,9 +653,16 @@ struct AlbumView: View {
         guard !reduceMotion, page != nil, let by = artists.first?.name,
               let file = AlbumMotionCache.url(album: name, artist: by) else { return }
         if !Library.exists(file) {
-            guard let client = model.client, let clip = await client.albumMotion(album: name, artist: by), !Task.isCancelled,
+            // A single without an animated cover from Apple gets its song's Spotify canvas.
+            let single = page?.tracks?.count == 1 ? page?.tracks?.first : nil
+            guard let client = model.client,
+                  let clip = await client.albumMotion(album: name, artist: by, single: single?.title, duration: single?.duration),
+                  !Task.isCancelled,
                   (try? clip.write(to: file, options: .atomic)) != nil else { return }
         }
+        let frame = await MeltingStill.frame(of: file)
+        guard !Task.isCancelled else { return }
+        motionStill = frame
         withAnimation(.smooth(duration: 0.5)) { motion = file }
     }
 }

@@ -36,7 +36,7 @@ enum LRCParser {
         var entries: [(time: TimeInterval, order: Int, text: String, words: [LyricWord])] = []
 
         for rawLine in text.components(separatedBy: .newlines) {
-            var rest = Substring(rawLine.trimmingCharacters(in: .whitespaces))
+            var rest = Substring(ordinaryBrackets(rawLine).trimmingCharacters(in: .whitespaces))
             var times: [TimeInterval] = []
             while rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
                 let tag = rest[rest.index(after: rest.startIndex)..<close]
@@ -82,7 +82,7 @@ enum LRCParser {
                                     background: line.background, backgroundText: line.backgroundText,
                                     pauseEnd: line.pauseEnd, otherVoice: line.otherVoice))
         }
-        let parsed = otherVoices(parsed.map(droppingSectionLabel))
+        let parsed = otherVoices(parsed.filter { !isPartLabel($0.text) }.map(droppingSectionLabel))
         for (index, line) in parsed.enumerated() {
             if line.text.isEmpty || line.text == "♪" {  // the line before ends here
                 if isGuess {
@@ -148,7 +148,7 @@ enum LRCParser {
     /// "(Yeah) back to me" stays as it is: the main voice sings after the bracket.
     private static func otherVoices(_ lines: [LyricLine]) -> [LyricLine] {
         var openFor = 0  // lines a bracket still open may cover; a few at most, in case it never closes
-        return lines.map { line in
+        var voiced: [LyricLine] = lines.map { line in
             let text = line.text.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else {
                 openFor = 0
@@ -157,16 +157,18 @@ enum LRCParser {
             let inside = openFor > 0
             var depth = inside ? 1 : 0
             var outside = false
+            var strayClose = false  // a ")" whose "(" a source left out, as Kugou does: "Oh yes)"
             for character in text {
                 if character == "(" {
                     depth += 1
                 } else if character == ")" {
+                    strayClose = strayClose || depth == 0
                     depth = max(0, depth - 1)
                 } else if depth == 0, !character.isWhitespace {
                     outside = true
                 }
             }
-            let other = inside || (text.hasPrefix("(") && !outside)
+            let other = inside || (text.hasPrefix("(") && !outside) || (strayClose && !text.contains("("))
             openFor = !other || depth == 0 ? 0 : (inside ? openFor - 1 : 8)
             guard other else { return line }
             func plain(_ text: String) -> String { text.filter { $0 != "(" && $0 != ")" } }
@@ -178,6 +180,45 @@ enum LRCParser {
             voice.otherVoice = true
             return voice
         }
+        // The lines before a stray ")" are the same voice when that voice sings them, in brackets, elsewhere in
+        // the song, as in Champion's opening lines.
+        let known = Set(voiced.filter(\.otherVoice).map { comparable($0.text) })
+        var changed = true
+        while changed {
+            changed = false
+            for index in voiced.indices where !voiced[index].otherVoice && known.contains(comparable(voiced[index].text)) {
+                let next = index + 1 < voiced.count && voiced[index + 1].otherVoice
+                let before = index > 0 && voiced[index - 1].otherVoice
+                if next || before {
+                    voiced[index].text = capitalized(voiced[index].text)
+                    voiced[index].otherVoice = true
+                    changed = true
+                }
+            }
+        }
+        return voiced
+    }
+
+    private static func comparable(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// Full-width brackets and colons, as Chinese sources write them, become ordinary ones.
+    static func ordinaryBrackets(_ text: String) -> String {
+        text.replacingOccurrences(of: "（", with: "(").replacingOccurrences(of: "）", with: ")")
+            .replacingOccurrences(of: "［", with: "[").replacingOccurrences(of: "］", with: "]")
+            .replacingOccurrences(of: "：", with: ":")
+    }
+
+    /// A line that only names a part of the song or who sings it: "Chorus 2: Singer & (sample)", "[Verse 1]", "Intro".
+    static func isPartLabel(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        let pattern = #"^[\[(]?\s*(pre-chorus|post-chorus|verse|chorus|hook|bridge|intro|outro|refrain|interlude|skit)(\s*\d+)?\s*(\([^)]*\))?\s*([:\-–][^\])]*)?[\])]?$"#
+        guard text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil else { return false }
+        guard let colon = text.firstIndex(of: ":") else { return true }
+        let rest = text[text.index(after: colon)...].lowercased()
+        return rest.count <= 40 && (rest.contains("&") || rest.contains("sample") || rest.contains("singer")
+                                    || rest.split(separator: " ").count <= 3)
     }
 
     /// "Verse 1: Words of the verse" becomes "Words of the verse": some sources glue a section's name to its line.

@@ -30,6 +30,9 @@ struct NowPlayingView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// The animated artwork clip, once it is on the phone.
     @State private var motion: URL?
+    /// The cover, and the animated one's first frame, for the art that fills the top of the player.
+    @State private var coverStill: MeltingStill?
+    @State private var motionStill: MeltingStill?
     /// Behind the lyrics and the queue the animated artwork is blurred unless this is turned off in Settings.
     @AppStorage("blurAnimatedCover") private var blurCanvas = true
 
@@ -46,6 +49,11 @@ struct NowPlayingView: View {
                 }
                 .onChange(of: track.id) { qualityCard = nil }
                 .task(id: [track.id, track.motionURL?.path ?? ""]) { await findMotion(for: track) }
+                .task(id: track.artworkURL) { await loadCover(track.artworkURL) }
+                .task(id: motion) {
+                    motionStill = nil
+                    if let motion, let frame = await MeltingStill.frame(of: motion), !Task.isCancelled { motionStill = frame }
+                }
                 .offset(y: dragOffset)
                 .presentationBackground(.clear)
                 .preferredColorScheme(.dark)
@@ -76,19 +84,21 @@ struct NowPlayingView: View {
     private func backdrop(_ track: Track) -> some View {
         ZStack {
             ArtworkBackdrop(url: track.artworkURL)
-            if let video = backgroundMotion {
-                // The animated artwork fills the whole player, down to the bottom edge, behind every panel.
-                // The same video stays in place when the panel changes; only what lies over it changes.
+            if fillsTop, shown == .artwork || backgroundMotion != nil {
+                // The cover, still or animated, fills the top from edge to edge and melts down the whole player. An
+                // animated one stays in place behind the other panels; only what lies over it changes.
                 ZStack {
-                    MotionArtworkView(url: video, isPlaying: player.isPlaying)
-                    if shown == .artwork {
-                        // A plain dark fade, not the artwork's color, keeps the title and controls readable.
-                        LinearGradient(stops: [.init(color: .clear, location: 0),
-                                               .init(color: .clear, location: 0.4),
-                                               .init(color: .black.opacity(0.35), location: 0.62),
-                                               .init(color: .black.opacity(0.7), location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    } else {
+                    MeltingArt(still: backgroundMotion == nil ? coverStill : (motionStill ?? coverStill),
+                               ratio: backgroundMotion == nil ? 1 : 4 / 3, endDarkness: 0.82) {
+                        if let video = backgroundMotion {
+                            MotionArtworkView(url: video, isPlaying: player.isPlaying)
+                        } else if let coverStill {
+                            Image(uiImage: coverStill.image).resizable().scaledToFill()
+                        } else if track.artworkURL == nil {
+                            Image(systemName: "music.note").font(.system(size: 88)).foregroundStyle(.white.opacity(0.3))
+                        }
+                    }
+                    if shown != .artwork {
                         if blurCanvas { Rectangle().fill(.thinMaterial) }
                         Color.black.opacity(blurCanvas ? 0.2 : 0.45)
                     }
@@ -151,8 +161,8 @@ struct NowPlayingView: View {
     private func upper(_ track: Track) -> some View {
         switch shown {
         case .artwork:
-            if shownMotion != nil {
-                Color.clear  // the animated artwork fills the player behind everything
+            if fillsTop {
+                Color.clear  // the cover fills the top of the player behind everything
                     .contentShape(Rectangle())
                     .gesture(dismissDrag)
                     .accessibilityHidden(true)
@@ -304,18 +314,7 @@ struct NowPlayingView: View {
 
     private func moreMenu(_ track: Track) -> some View {
         Menu {
-            if let quality = player.current?.audioURL == track.audioURL ? player.shownQuality : track.info.audioQuality,
-               let label = quality.label {
-                Section("Audio Quality") {
-                    Text(label)
-                    if let technical = quality.technicalLine { Text(technical) }
-                }
-            }
-            Section(track.summary) {
-                // Where the song plays from and its quality: in this menu, not under the title (as in Apple Music).
-                if model.savingItem(forKey: track.key) != nil, !track.isSaved, !model.isDownloading(track.key) {
-                    Label("Streaming from Your Computer", systemImage: "dot.radiowaves.left.and.right")
-                }
+            Section {
                 if track.isSaved {
                     ShareLink(item: track.audioURL)
                 } else if model.isDownloading(track.key) {
@@ -350,6 +349,7 @@ struct NowPlayingView: View {
             if track.isSaved {
                 Button("Delete from Library", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
+            if let status = statusLine(track) { Section { Text(status) } }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title3.weight(.semibold))
@@ -357,6 +357,14 @@ struct NowPlayingView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel("More")
+    }
+
+    /// "Opus · Streaming": one small line at the end of the More menu.
+    private func statusLine(_ track: Track) -> String? {
+        let quality = player.current?.audioURL == track.audioURL ? player.shownQuality : track.info.audioQuality
+        let streaming = !track.isSaved && !model.isDownloading(track.key) && model.savingItem(forKey: track.key) != nil
+        let parts = [quality?.label, streaming ? "Streaming" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     // MARK: Controls
@@ -426,9 +434,13 @@ struct NowPlayingView: View {
         verticalSizeClass != .compact ? motion : nil
     }
 
-    /// The animated artwork in place of the still one, under the artwork panel.
-    private var shownMotion: URL? {
-        shown == .artwork ? backgroundMotion : nil
+    /// Covers fill the top of the player, except in landscape.
+    private var fillsTop: Bool { verticalSizeClass != .compact }
+
+    private func loadCover(_ url: URL?) async {
+        guard let url else { return coverStill = nil }
+        let image = await Task.detached(priority: .userInitiated) { ArtworkView.read(url, pixels: 1300) }.value
+        if !Task.isCancelled { coverStill = image.map { MeltingStill($0) } }
     }
 
     /// The clip can arrive shortly after a streamed song is saved, so keep looking for a few minutes.
@@ -1092,23 +1104,5 @@ private struct MarqueeText: View {
         let round = Self.rest + Double(distance / Self.speed)
         let time = max(0, date.timeIntervalSince(began)).truncatingRemainder(dividingBy: round)
         return CGFloat(max(0, time - Self.rest)) * Self.speed
-    }
-}
-
-private extension Track {
-    /// "Album · 2026 · Synthpop · Spotify", for the More menu.
-    var summary: String {
-        var parts: [String] = []
-        if let album { parts.append(album) }
-        if let date = info.releaseDate { parts.append(String(date.prefix(4))) }
-        if let genre = info.genres?.first { parts.append(genre) }
-        switch info.provider {
-        case "spotify": parts.append("Spotify")
-        case "jiosaavn": parts.append("JioSaavn")
-        case "youtube-music": parts.append("YouTube Music")
-        case "youtube": parts.append("YouTube")
-        default: break
-        }
-        return parts.joined(separator: " · ")
     }
 }

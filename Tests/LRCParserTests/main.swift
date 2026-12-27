@@ -138,6 +138,27 @@ check(voices[8].words.map(\.text) == ["sing"], "a section label leaves its words
 let unclosed = LRCParser.display(LRCParser.parse((0..<12).map { "[00:\(String(format: "%02d", $0 * 2)).00]\($0 == 0 ? "(" : "")line \($0)" }.joined(separator: "\n")))
 check(unclosed.filter(\.otherVoice).count == 9, "a bracket that never closes covers a few lines only: \(unclosed.filter(\.otherVoice).count)")
 
+// Kugou: full-width brackets, part labels, and a bracket whose opening the first time round is missing.
+let kugou = LRCParser.display(LRCParser.parse("""
+[00:00.00]Can you see it
+[00:03.40]That it is a morning
+[00:04.50]Oh yes）
+[00:06.70]Main words of the line
+[00:19.40]（Can you see it
+[00:20.10]That it is a morning
+[00:23.70]Oh yes）
+[00:24.70]Chorus 2: Singer & （sample）
+[00:26.00][Verse 1]
+[00:27.00]First words of the verse
+"""))
+let sung = kugou.filter { !$0.text.isEmpty }
+check(sung.map(\.text) == ["Can you see it", "That it is a morning", "Oh yes", "Main words of the line",
+                           "Can you see it", "That it is a morning", "Oh yes", "First words of the verse"],
+      "chorus text: \(sung.map(\.text))")
+check(sung.map(\.otherVoice) == [true, true, true, false, true, true, true, false], "chorus voices: \(sung.map(\.otherVoice))")
+check(LRCParser.isPartLabel("Hook: Singer") && LRCParser.isPartLabel("Outro (Singer)") && !LRCParser.isPartLabel("Verse 1: First words of the verse")
+      && !LRCParser.isPartLabel("Hooked on a feeling"), "part labels")
+
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")
     exit(1)
