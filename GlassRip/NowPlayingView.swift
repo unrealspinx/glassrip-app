@@ -17,6 +17,9 @@ struct NowPlayingView: View {
     @State private var dragOffset: CGFloat = 0
     @State private var confirmDelete = false
     @State private var updateError: Notice?
+    /// The quality card opened from the Lossless badge, and the setting opened from that card.
+    @State private var qualityCard: AudioQuality?
+    @State private var showQualitySettings = false
     /// In the lyrics view the controls step aside after a few seconds of playback, like Apple Music's; a tap brings them back.
     @State private var controlsHidden = false
     @State private var lastTouch = Date.now
@@ -34,6 +37,20 @@ struct NowPlayingView: View {
                 .foregroundStyle(.white)
                 .tint(.white)
                 .background { backdrop(track) }
+                .overlay {
+                    if let quality = qualityCard {
+                        AudioQualityCard(quality: quality) {
+                            qualityCard = nil
+                            showQualitySettings = true
+                        } close: {
+                            withAnimation(.smooth(duration: 0.2)) { qualityCard = nil }
+                        }
+                    }
+                }
+                .sheet(isPresented: $showQualitySettings) {
+                    AudioQualitySettingsView().preferredColorScheme(.dark)
+                }
+                .onChange(of: track.id) { qualityCard = nil }
                 .task(id: [track.id, track.motionURL?.path ?? ""]) { await findMotion(for: track) }
                 .offset(y: dragOffset)
                 .presentationBackground(.clear)
@@ -325,7 +342,9 @@ struct NowPlayingView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Failed. " + failure)
             }
-            PlaybackScrubber(player: player)
+            PlaybackScrubber(player: player) { quality in
+                withAnimation(.smooth(duration: 0.25)) { qualityCard = quality }
+            }
             HStack(spacing: 0) {
                 transport("Previous track", "backward.fill", size: 30, action: player.previous)
                 if player.failure != nil {

@@ -229,40 +229,148 @@ struct CapsuleBar: View {
 /// VoiceOver reads the whole quality, e.g. "Hi-Res Lossless, 24-bit, 96 kilohertz".
 struct LosslessBadge: View {
     let quality: AudioQuality
+    /// Opens the details card, as tapping the badge does in Apple Music.
+    var onTap: () -> Void = {}
 
     var body: some View {
         if let badge = quality.losslessBadge {
-            HStack(spacing: 4) {
-                LosslessMark()
-                    .stroke(style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
-                    .frame(width: 15, height: 9)
-                Text(badge)
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize()
+            Button(action: onTap) {
+                HStack(spacing: 4) {
+                    LosslessMark()
+                        .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                        .frame(width: 16, height: 9)
+                    Text(badge)
+                        .font(.caption2.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 28)
+                .contentShape(.capsule)
             }
-            .accessibilityElement(children: .ignore)
+            .buttonStyle(.plain)
             .accessibilityLabel(quality.spokenLabel ?? badge)
+            .accessibilityHint("Shows the audio quality")
         }
     }
 }
 
-/// Two waves crossing, drawn to resemble Apple's Lossless mark (Apple doesn't offer it as a symbol).
+/// A coil of three loops, drawn to look like Apple's Lossless mark (Apple doesn't offer it as a symbol).
 struct LosslessMark: Shape {
     func path(in rect: CGRect) -> Path {
+        let points = Self.coil
+        let xs = points.map(\.x), ys = points.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return Path() }
+        let scaleX = rect.width / (maxX - minX)
+        let scaleY = rect.height / (maxY - minY)
         var path = Path()
-        let steps = 24
-        for phase in [CGFloat(0), CGFloat.pi] {
-            for step in 0...steps {
-                let t = CGFloat(step) / CGFloat(steps)
-                let angle: CGFloat = t * 2 * .pi + phase
-                let x: CGFloat = rect.minX + rect.width * t
-                let y: CGFloat = rect.midY + rect.height * 0.42 * sin(angle)
-                let point = CGPoint(x: x, y: y)
-                if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
+        for (index, point) in points.enumerated() {
+            let placed = CGPoint(x: rect.minX + (point.x - minX) * scaleX, y: rect.minY + (point.y - minY) * scaleY)
+            if index == 0 { path.move(to: placed) } else { path.addLine(to: placed) }
         }
         return path
+    }
+
+    /// A prolate cycloid: arches over the top, a small loop at the bottom between them.
+    private static let coil: [CGPoint] = {
+        let start = CGFloat.pi * 0.5
+        let end = CGFloat.pi * 6.5
+        let steps = 150
+        return (0...steps).map { step in
+            let t = start + (end - start) * CGFloat(step) / CGFloat(steps)
+            let x: CGFloat = t - 1.7 * sin(t)
+            let y: CGFloat = 1.7 * cos(t)
+            return CGPoint(x: x, y: y)
+        }
+    }()
+}
+
+/// Apple Music's card for the quality badge: the mark, the quality, its bit depth, sample rate and codec,
+/// a way to the setting, and OK.
+struct AudioQualityCard: View {
+    let quality: AudioQuality
+    let openSettings: () -> Void
+    let close: () -> Void
+
+    /// "24-bit/176.4 kHz ALAC"
+    private var detailLine: String? {
+        let codec = AudioQuality.name(quality.codec)
+        let parts = [quality.detail, codec == quality.detail ? nil : codec].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35)
+                .ignoresSafeArea()
+                .onTapGesture(perform: close)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                LosslessMark()
+                    .stroke(style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
+                    .frame(width: 58, height: 32)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 18)
+                    .accessibilityHidden(true)
+                Text(quality.losslessBadge ?? "Audio Quality")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let detailLine {
+                    Text(detailLine).font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                }
+                if let technical = quality.technicalLine {
+                    Text(technical).font(.footnote).foregroundStyle(.white.opacity(0.5))
+                }
+                Button(action: openSettings) {
+                    Text("Audio Quality Settings").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                .padding(.top, 18)
+                Button(action: close) {
+                    Text("OK").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(.white)
+                .controlSize(.large)
+            }
+            .foregroundStyle(.white)
+            .padding(22)
+            .frame(maxWidth: 300)
+            .glassEffect(.regular, in: .rect(cornerRadius: 34))
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, close)
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+    }
+}
+
+/// The Lossless setting on its own, opened from the quality card. Settings has the same picker.
+struct AudioQualitySettingsView: View {
+    @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Lossless", selection: $lossless) {
+                        ForEach(LosslessPolicy.Mode.allCases) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
+                } footer: {
+                    Text("Lossless and Hi-Res Lossless songs are about five times larger than others, so choose which networks may use them. Hi-Res Lossless is more than 16-bit or more than 48 kHz.")
+                }
+            }
+            .navigationTitle("Audio Quality")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 
@@ -280,6 +388,8 @@ extension Player {
 /// Elapsed and remaining time with a seek bar. Reads the playback time, so keep it a small leaf view.
 struct PlaybackScrubber: View {
     let player: Player
+    /// Tapping the Lossless badge.
+    var onQualityTap: (AudioQuality) -> Void = { _ in }
     @State private var dragValue: Double?
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -315,7 +425,7 @@ struct PlaybackScrubber: View {
                 if player.isBuffering {
                     Text("Loading…").accessibilityHidden(true)
                 } else if let quality = player.shownQuality, quality.losslessBadge != nil {
-                    LosslessBadge(quality: quality)
+                    LosslessBadge(quality: quality) { onQualityTap(quality) }
                 }
             }
             .font(.caption.weight(.medium).monospacedDigit())
