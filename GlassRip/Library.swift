@@ -234,6 +234,25 @@ enum Library {
                        artwork: (data: Data, ext: String)?) throws {
         let audio = track.audioURL, old = track.info
         guard exists(audio) else { return }
+        var info = merged(old, with: new)
+        let losesWords = old.wordSync == true && new.wordSync != true  // a source was down: keep what is saved
+        if let lrc = syncedLyrics, !lrc.isEmpty, !losesWords {
+            try Data(lrc.utf8).write(to: lrcURL(for: audio), options: .atomic)
+        } else {
+            info.syncedLyricsSource = old.syncedLyricsSource
+            info.wordSync = old.wordSync ?? new.wordSync
+        }
+        if let artwork {
+            let url = audio.appendingPathExtension(artwork.ext == "png" ? "png" : "jpg")
+            try artwork.data.write(to: url, options: .atomic)
+            for other in artworkURLs(for: audio) where other != url { try? FileManager.default.removeItem(at: other) }
+        }
+        try write(info, for: audio)
+    }
+
+    /// New details from Update Details over the old ones: what the computer didn't find is kept, and what
+    /// describes this copy (its source, quality, date added) never changes. Synced lyrics are the caller's.
+    static func merged(_ old: TrackInfo, with new: TrackInfo) -> TrackInfo {
         var info = new
         info.album = new.album ?? old.album
         info.albumArtist = new.albumArtist ?? old.albumArtist
@@ -258,19 +277,7 @@ enum Library {
             info.plainLyrics = old.plainLyrics
             info.lyricsSource = old.lyricsSource
         }
-        let losesWords = old.wordSync == true && new.wordSync != true  // a source was down: keep what is saved
-        if let lrc = syncedLyrics, !lrc.isEmpty, !losesWords {
-            try Data(lrc.utf8).write(to: lrcURL(for: audio), options: .atomic)
-        } else {
-            info.syncedLyricsSource = old.syncedLyricsSource
-            info.wordSync = old.wordSync ?? new.wordSync
-        }
-        if let artwork {
-            let url = audio.appendingPathExtension(artwork.ext == "png" ? "png" : "jpg")
-            try artwork.data.write(to: url, options: .atomic)
-            for other in artworkURLs(for: audio) where other != url { try? FileManager.default.removeItem(at: other) }
-        }
-        try write(info, for: audio)
+        return info
     }
 
     /// Records that the computer has looked up everything it can for this song (see `Track.needsDetails`).

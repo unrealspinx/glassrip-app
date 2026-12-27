@@ -847,6 +847,79 @@ final class AppModel {
         reload()
     }
 
+    /// Update Details for a song that is only streaming: titles, lyrics, artwork and animated artwork from the
+    /// computer again. They are kept beside the stream, so the player shows them now and Download keeps them.
+    func updateStreamDetails(of track: Track) async {
+        guard updateProgress == nil, let key = track.key, savingItem(forKey: key) != nil else { return }
+        guard let client = await route.settled() else {
+            updateNotice = Notice(kind: .error, message: "Set your computer's address first.")
+            return
+        }
+        updateNotice = nil
+        updateProgress = "Updating…"
+        defer { updateProgress = nil }
+        do {
+            let jobID = UUID().uuidString
+            let duration = track.info.duration ?? (player.isCurrent(track) && player.duration > 0 ? player.duration : nil)
+            let job = try await client.refresh(track, duration: duration, jobID: jobID)
+            guard savingItem(forKey: key) != nil else { return }  // the stream ended meanwhile: nothing to keep
+            let folder = try Library.incompleteFolder(for: key)
+            let old = track.info
+            var info = Library.merged(old, with: job.info)
+            var lyrics: (url: URL, text: String)?
+            if let synced = job.lyrics?.synced, !synced.isEmpty, !(old.wordSync == true && info.wordSync != true) {
+                let url = folder.appending(path: "lyrics.lrc")
+                try Data(synced.utf8).write(to: url, options: .atomic)
+                lyrics = (url, synced)
+            } else {
+                info.syncedLyricsSource = old.syncedLyricsSource
+                info.wordSync = old.wordSync ?? info.wordSync
+            }
+            var cover: URL?
+            let artwork = job.artworkFile
+            if let artwork {  // a new name, so no cached picture of the old file is shown
+                let url = folder.appending(path: "artwork-\(UUID().uuidString.prefix(8)).\(artwork.ext)")
+                try artwork.data.write(to: url, options: .atomic)
+                cover = url
+            }
+            let oldCover = track.artworkURL
+            changeStream(key) { item in
+                item.track.info = info
+                if let lyrics {
+                    item.track.lrcURL = lyrics.url
+                    item.syncedLyrics = lyrics.text
+                }
+                if let cover {
+                    item.track.artworkURL = cover
+                    item.artwork = artwork
+                }
+            }
+            if cover != nil, let oldCover, oldCover.deletingLastPathComponent() == folder {
+                try? FileManager.default.removeItem(at: oldCover)
+            }
+            reload()
+            // Animated artwork: Apple Music's, else a Spotify canvas, as the computer finds it for a refresh.
+            if let clip = await client.motion("jobs/\(jobID)/motion").clip, savingItem(forKey: key) != nil {
+                let url = folder.appending(path: "motion-\(UUID().uuidString.prefix(8)).mp4")
+                try clip.write(to: url, options: .atomic)
+                let oldMotion = savingItem(forKey: key)?.track.motionURL
+                changeStream(key) { $0.track.motionURL = url }
+                if let oldMotion, oldMotion.deletingLastPathComponent() == folder { try? FileManager.default.removeItem(at: oldMotion) }
+                reload()
+            }
+            updateNotice = Notice(kind: .success, message: "Updated the song's details.")
+        } catch {
+            updateNotice = ServerClient.describe(error)
+        }
+    }
+
+    /// Changes a streaming song wherever it is kept: arriving, finished, or sent ahead for the queue.
+    private func changeStream(_ key: String, _ change: (inout SavingItem) -> Void) {
+        if let index = saving.firstIndex(where: { $0.track.key == key }) { change(&saving[index]) }
+        if streamed[key] != nil { change(&streamed[key]!.item) }
+        if prefetches[key] != nil { change(&prefetches[key]!.item) }
+    }
+
     /// Looks up Spotify titles, lyrics and artwork again for tracks that are already on the iPhone.
     /// With `onlyMissing`, songs that already have everything, or were looked up in the last week, are skipped.
     func updateDetails(of tracks: [Track], onlyMissing: Bool = false) async {

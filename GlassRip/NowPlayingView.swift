@@ -323,10 +323,14 @@ struct NowPlayingView: View {
                     Label("Playback Speed", systemImage: "gauge.with.dots.needle.50percent")
                     Text(player.speed == 1 ? "Normal" : "\(Player.speedText(player.speed))×")
                 }
-                if track.isSaved {
+                if track.isSaved || model.savingItem(forKey: track.key) != nil {  // streamed songs too
                     Button(model.updateProgress == nil ? "Update Details" : "Updating…", systemImage: "arrow.clockwise") {
                         Task {
-                            await model.updateDetails(of: [track])
+                            if track.isSaved {
+                                await model.updateDetails(of: [track])
+                            } else {
+                                await model.updateStreamDetails(of: track)
+                            }
                             // The Library and Settings show this notice, but both are behind the player.
                             if let notice = model.updateNotice, notice.kind == .error { updateError = notice }
                         }
