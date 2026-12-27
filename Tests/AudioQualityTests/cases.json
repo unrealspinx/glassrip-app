@@ -1,0 +1,226 @@
+[
+ {
+  "input": {
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": 24,
+   "sampleRate": 96000,
+   "channels": 2,
+   "bitrate": 1204000,
+   "sourceCodec": "flac"
+  },
+  "record": {
+   "classification": "hires",
+   "lossless": true,
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": 24,
+   "sampleRate": 96000,
+   "channels": 2,
+   "bitrate": 1204000,
+   "evidence": "ffprobe",
+   "badge": "Hi-Res Lossless",
+   "detail": "24-bit/96 kHz",
+   "label": "Hi-Res Lossless · 24-bit/96 kHz",
+   "spokenLabel": "Hi-Res Lossless, 24-bit, 96 kilohertz",
+   "sourceCodec": "flac",
+   "sourceBitDepth": null,
+   "sourceSampleRate": null
+  },
+  "losslessBadge": "Hi-Res Lossless",
+  "technicalLine": "ALAC, made from FLAC · Stereo · 1204 kbps"
+ },
+ {
+  "input": {
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": 16,
+   "sampleRate": 44100,
+   "channels": 2,
+   "bitrate": 880000
+  },
+  "record": {
+   "classification": "lossless",
+   "lossless": true,
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": 16,
+   "sampleRate": 44100,
+   "channels": 2,
+   "bitrate": 880000,
+   "evidence": "ffprobe",
+   "badge": "Lossless",
+   "detail": "16-bit/44.1 kHz",
+   "label": "Lossless · 16-bit/44.1 kHz",
+   "spokenLabel": "Lossless, 16-bit, 44.1 kilohertz"
+  },
+  "losslessBadge": "Lossless",
+  "technicalLine": "ALAC · Stereo · 880 kbps"
+ },
+ {
+  "input": {
+   "codec": "flac",
+   "container": "flac",
+   "bitDepth": null,
+   "sampleRate": 44100,
+   "channels": 1,
+   "bitrate": null
+  },
+  "record": {
+   "classification": "lossless",
+   "lossless": true,
+   "codec": "flac",
+   "container": "flac",
+   "bitDepth": null,
+   "sampleRate": 44100,
+   "channels": 1,
+   "bitrate": null,
+   "evidence": "ffprobe",
+   "badge": "Lossless",
+   "detail": "44.1 kHz",
+   "label": "Lossless · 44.1 kHz",
+   "spokenLabel": "Lossless, 44.1 kilohertz"
+  },
+  "losslessBadge": "Lossless",
+  "technicalLine": "FLAC · Mono"
+ },
+ {
+  "input": {
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": null,
+   "sampleRate": null,
+   "channels": null,
+   "bitrate": null
+  },
+  "record": {
+   "classification": "lossless",
+   "lossless": true,
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": null,
+   "sampleRate": null,
+   "channels": null,
+   "bitrate": null,
+   "evidence": "ffprobe",
+   "badge": "Lossless",
+   "detail": "ALAC",
+   "label": "Lossless · ALAC",
+   "spokenLabel": "Lossless, ALAC"
+  },
+  "losslessBadge": "Lossless",
+  "technicalLine": "ALAC"
+ },
+ {
+  "input": {
+   "codec": "aac",
+   "container": "m4a",
+   "bitDepth": null,
+   "sampleRate": 44100,
+   "channels": 2,
+   "bitrate": 128000
+  },
+  "record": {
+   "classification": "compressed",
+   "lossless": false,
+   "codec": "aac",
+   "container": "m4a",
+   "bitDepth": null,
+   "sampleRate": 44100,
+   "channels": 2,
+   "bitrate": 128000,
+   "evidence": "ffprobe",
+   "badge": null,
+   "detail": "AAC",
+   "label": "AAC",
+   "spokenLabel": "AAC"
+  },
+  "losslessBadge": null,
+  "technicalLine": "Stereo · 128 kbps"
+ },
+ {
+  "input": {
+   "codec": "opus",
+   "container": "m4a",
+   "bitDepth": null,
+   "sampleRate": 48000,
+   "channels": 2,
+   "bitrate": null
+  },
+  "record": {
+   "classification": "compressed",
+   "lossless": false,
+   "codec": "opus",
+   "container": "m4a",
+   "bitDepth": null,
+   "sampleRate": 48000,
+   "channels": 2,
+   "bitrate": null,
+   "evidence": "ffprobe",
+   "badge": null,
+   "detail": "Opus",
+   "label": "Opus",
+   "spokenLabel": "Opus"
+  },
+  "losslessBadge": null,
+  "technicalLine": "Stereo"
+ },
+ {
+  "input": {
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": 16,
+   "sampleRate": 44100,
+   "channels": 6,
+   "bitrate": null,
+   "sourceCodec": "aac"
+  },
+  "record": {
+   "classification": "compressed",
+   "lossless": false,
+   "codec": "alac",
+   "container": "m4a",
+   "bitDepth": 16,
+   "sampleRate": 44100,
+   "channels": 6,
+   "bitrate": null,
+   "evidence": "ffprobe",
+   "badge": null,
+   "detail": "AAC",
+   "label": "AAC",
+   "spokenLabel": "AAC",
+   "sourceCodec": "aac",
+   "sourceBitDepth": null,
+   "sourceSampleRate": null
+  },
+  "losslessBadge": null,
+  "technicalLine": "ALAC, made from AAC · 6 channels"
+ },
+ {
+  "input": {
+   "codec": null,
+   "container": null,
+   "bitDepth": null,
+   "sampleRate": null,
+   "channels": null,
+   "bitrate": null
+  },
+  "record": {
+   "classification": "unknown",
+   "lossless": false,
+   "codec": null,
+   "container": null,
+   "bitDepth": null,
+   "sampleRate": null,
+   "channels": null,
+   "bitrate": null,
+   "evidence": "ffprobe",
+   "badge": null,
+   "detail": null,
+   "label": null,
+   "spokenLabel": null
+  },
+  "losslessBadge": null,
+  "technicalLine": null
+ }
+]

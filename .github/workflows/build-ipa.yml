@@ -1,0 +1,97 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      BUILD_DIR: ${{ github.workspace }}/build
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Show Xcode and iOS SDK
+        run: |
+          xcodebuild -version
+          SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $SDK"
+          if [ "${SDK%%.*}" -lt 26 ]; then
+            echo "::error::An iOS 26 or newer SDK is required (found $SDK)."
+            exit 1
+          fi
+
+      - name: Test LRC parser
+        run: |
+          mkdir -p "$BUILD_DIR"
+          xcrun swiftc GlassRip/LRCParser.swift Tests/LRCParserTests/main.swift -o "$BUILD_DIR/lrc-tests"
+          "$BUILD_DIR/lrc-tests"
+
+      - name: Test lyric pronunciations and language detection
+        run: |
+          xcrun swiftc GlassRip/Pronunciation.swift Tests/PronunciationTests/main.swift -o "$BUILD_DIR/pron-tests"
+          "$BUILD_DIR/pron-tests"
+
+      - name: Test track keys (shared with the server tests)
+        run: |
+          xcrun swiftc GlassRip/TrackID.swift Tests/TrackIDTests/main.swift -o "$BUILD_DIR/trackid-tests"
+          "$BUILD_DIR/trackid-tests" Tests/TrackIDTests/cases.json
+
+      - name: Test audio quality labels (shared with the server tests)
+        run: |
+          xcrun swiftc GlassRip/AudioQuality.swift Tests/AudioQualityTests/main.swift -o "$BUILD_DIR/quality-tests"
+          "$BUILD_DIR/quality-tests" Tests/AudioQualityTests/cases.json
+
+      - name: Install XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+
+      - name: Generate GlassRip.xcodeproj
+        run: xcodegen generate
+
+      - name: Build Release (arm64, unsigned)
+        run: |
+          xcodebuild build \
+            -project GlassRip.xcodeproj \
+            -scheme GlassRip \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$BUILD_DIR/DerivedData" \
+            SYMROOT="$BUILD_DIR/Products" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package GlassRip-unsigned.ipa
+        run: |
+          APP="$BUILD_DIR/Products/Release-iphoneos/GlassRip.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::GlassRip.app not found at $APP"
+            find "$BUILD_DIR" -name "*.app" -type d
+            exit 1
+          fi
+          rm -rf Payload GlassRip-unsigned.zip GlassRip-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/GlassRip.app
+          zip -qry GlassRip-unsigned.zip Payload
+          mv GlassRip-unsigned.zip GlassRip-unsigned.ipa
+          unzip -l GlassRip-unsigned.ipa | grep -q "Payload/GlassRip.app/Info.plist"
+          unzip -l GlassRip-unsigned.ipa | grep -q "Payload/GlassRip.app/GlassRip$"
+          plutil -p Payload/GlassRip.app/Info.plist | grep -E "CFBundleIdentifier|MinimumOSVersion"
+          ls -lh GlassRip-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlassRip-unsigned-IPA
+          path: GlassRip-unsigned.ipa
+          if-no-files-found: error

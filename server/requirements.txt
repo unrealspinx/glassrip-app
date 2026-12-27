@@ -1,0 +1,9 @@
+yt-dlp[default]>=2026.10.21
+spotdl>=4.6.0
+mutagen>=1.47
+ytmusicapi>=1.12.1,<2        # song search; SpotDL already installs it
+
+# Tray utility only (tray_app.py); server.py never imports these.
+pystray>=0.19.5; sys_platform == "win32"
+Pillow>=11.2; sys_platform == "win32"
+segno>=1.6; sys_platform == "win32"

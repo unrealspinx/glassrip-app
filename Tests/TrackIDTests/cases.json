@@ -1,0 +1,18 @@
+[
+  ["https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RD1&t=30", "yt-dQw4w9WgXcQ"],
+  ["https://music.youtube.com/watch?v=fa5IWHDbftI&si=abc", "yt-fa5IWHDbftI"],
+  ["https://youtu.be/dQw4w9WgXcQ?si=x", "yt-dQw4w9WgXcQ"],
+  ["https://m.youtube.com/shorts/dQw4w9WgXcQ", "yt-dQw4w9WgXcQ"],
+  ["https://www.youtube.com/embed/a_b-c1234XY", "yt-a_b-c1234XY"],
+  ["https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ", "yt-dQw4w9WgXcQ"],
+  ["https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=abc", "sp-4uLU6hMCjMI75M1A2tKUQC"],
+  ["https://open.spotify.com/intl-de/track/4uLU6hMCjMI75M1A2tKUQC", "sp-4uLU6hMCjMI75M1A2tKUQC"],
+  ["https://open.spotify.com/album/4uLU6hMCjMI75M1A2tKUQC", null],
+  ["https://www.youtube.com/watch?v=short", null],
+  ["https://evil.example/watch?v=dQw4w9WgXcQ", null],
+  ["https://notyoutube.com/watch?v=dQw4w9WgXcQ", null],
+  ["https://www.jiosaavn.com/song/glass-harbor/OgwhbhtDRwM", null],
+  ["https://tidal.com/browse/track/1", null],
+  ["ftp://youtu.be/dQw4w9WgXcQ", null],
+  ["not a link", null]
+]

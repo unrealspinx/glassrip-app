@@ -1,0 +1,606 @@
+import SwiftUI
+import UIKit
+
+extension AppModel {
+    /// Saved songs by an artist, for an artist page that can't come from the computer.
+    func savedSongs(by artist: String) -> [Track] {
+        let name = Names.plain(artist)
+        return tracks.filter { track in
+            (track.info.artists ?? track.artist.map { [$0] } ?? []).contains { Names.plain($0) == name }
+                || Names.plain(track.info.albumArtist) == name
+        }
+    }
+
+    /// Saved songs on an album, in album order.
+    func savedSongs(onAlbum title: String, artist: String?) -> [Track] {
+        let album = Names.plain(title)
+        let by = artist.map { Names.plain($0) }
+        return tracks
+            .filter { track in
+                guard Names.plain(track.album) == album else { return false }
+                guard let by, !by.isEmpty else { return true }
+                let names = (track.info.artists ?? track.artist.map { [$0] } ?? []) + [track.info.albumArtist ?? ""]
+                return names.contains { Names.plain($0) == by }
+            }
+            .sorted { ($0.info.discNumber ?? 1, $0.info.trackNumber ?? 999) < ($1.info.discNumber ?? 1, $1.info.trackNumber ?? 999) }
+    }
+
+    func isCurrent(_ song: PageSong) -> Bool {
+        guard let current = player.current else { return false }
+        return current.id == song.saved?.id || (current.key != nil && current.key == song.result?.key)
+    }
+}
+
+/// A message from the app over a page, such as "Added to the queue".
+private struct PageToast: View {
+    let model: AppModel
+
+    var body: some View {
+        if let notice = model.notice {
+            NoticeView(notice: notice)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                .padding(.horizontal)
+                .task(id: notice) {
+                    guard notice.kind == .success else { return }
+                    try? await Task.sleep(for: .seconds(3))
+                    if model.notice == notice { model.showNotice(nil) }
+                }
+        }
+    }
+}
+
+private func plural(_ count: Int, _ word: String) -> String {
+    "\(count) \(word)\(count == 1 ? "" : "s")"
+}
+
+// MARK: - Artist
+
+struct ArtistView: View {
+    let model: AppModel
+    let name: String
+    let id: String?
+    let song: String?
+
+    @State private var page: ArtistPage?
+    @State private var problem: Notice?
+    @State private var loading = true
+    @State private var cover: UIImage?
+    @State private var tint = PageTint.fallback
+    @State private var signature: UIImage?
+    @State private var bioOpen = false
+    @State private var scrolled = false
+
+    private var displayName: String { page?.name ?? name }
+    private var saved: [Track] { model.savedSongs(by: name) }
+
+    private var songs: [PageSong] {
+        if let results = page?.songs, !results.isEmpty {
+            return results.map { PageSong(result: $0, saved: model.savedTrack(for: $0)) }
+        }
+        return saved.map { PageSong(saved: $0) }
+    }
+
+    private struct LocalAlbum: Identifiable {
+        let title: String
+        let track: Track
+        var id: String { title }
+    }
+
+    /// The albums of saved songs, one tile each.
+    private var localAlbums: [LocalAlbum] {
+        var seen = Set<String>()
+        return saved.compactMap { track in
+            guard let album = track.album, seen.insert(Names.plain(album)).inserted else { return nil }
+            return LocalAlbum(title: album, track: track)
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()  // no tint from the photo: it turned muddy brown on many
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    header
+                    sections
+                }
+                .padding(.bottom, 30)
+            }
+            .ignoresSafeArea(edges: .top)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 260 } action: { _, now in scrolled = now }
+        }
+        .environment(\.colorScheme, .dark)
+        .navigationTitle(scrolled ? displayName : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .safeAreaInset(edge: .bottom) { PageToast(model: model) }
+        .task { await load() }
+        .task(id: page?.cover) { await loadCover() }
+        .task(id: page?.signature?.url) {
+            guard let address = page?.signature?.url else { return }
+            signature = await PageImages.signature(address)
+        }
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if let problem, page == nil { PageNotice(message: problem.message) }
+            if let bio = page?.bio, !bio.isEmpty { about(bio) }
+            if let signature, let page { signatureView(signature, page: page) }
+            topSongs
+            shelf("Albums", page?.albums)
+            shelf("Singles & EPs", page?.singles)
+            if page == nil, !loading, !localAlbums.isEmpty { offlineAlbums }
+        }
+    }
+
+    private var header: some View {
+        ZStack(alignment: .bottomLeading) {
+            PageCover(image: cover, tint: tint)
+            VStack(alignment: .leading, spacing: 14) {
+                Text(displayName)
+                    .font(.largeTitle.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityAddTraits(.isHeader)
+                PageActions(enabled: !songs.isEmpty, play: { shuffled in
+                    let list = shuffled ? songs.shuffled() : songs
+                    if let first = list.first { playSongs(list, from: first, model: model) }
+                })
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    private func about(_ bio: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("About the artist")
+                .font(.title3.bold())
+                .foregroundStyle(.white)
+            Text(bio)
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(bioOpen ? nil : 3)
+            if bio.count > 140 {
+                Button(bioOpen ? "Less" : "More") { withAnimation(.smooth) { bioOpen.toggle() } }
+                    .font(.body.weight(.semibold))
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    private func signatureView(_ image: UIImage, page: ArtistPage) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(uiImage: image)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .frame(height: 64)
+                .accessibilityHidden(true)
+            Text("Signed by \(page.name)")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.6))
+        }
+        .padding(.horizontal)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var topSongs: some View {
+        if !songs.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(page?.songs?.isEmpty == false ? "Top Songs" : "On This iPhone")
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal)
+                ForEach(songs) { song in
+                    PageSongRow(song: song, showArtwork: true, client: model.client, isCurrent: model.isCurrent(song),
+                                isPlaying: model.player.isPlaying) {
+                        if model.isCurrent(song) { model.player.togglePlayPause() } else { playSongs(songs, from: song, model: model) }
+                    } playNext: {
+                        if let queued = song.queued { model.enqueue(queued, next: true) }
+                    } addToQueue: {
+                        if let queued = song.queued { model.enqueue(queued, next: false) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func shelf(_ title: String, _ albums: [AlbumSummary]?) -> some View {
+        if let albums, !albums.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(albums) { album in
+                            NavigationLink(value: MusicPage.album(title: album.title, artist: displayName, id: album.id, song: nil, duration: nil)) {
+                                AlbumTile(title: album.title, subtitle: [album.kind, album.year].compactMap { $0 }.joined(separator: " · "),
+                                          path: album.artwork, localArtwork: nil, client: model.client)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+        }
+    }
+
+    /// Albums of saved songs, when the page itself couldn't be loaded.
+    private var offlineAlbums: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Albums")
+                .font(.title3.bold())
+                .foregroundStyle(.white)
+                .padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 14) {
+                    ForEach(localAlbums) { item in
+                        NavigationLink(value: MusicPage.album(title: item.title, artist: name, id: nil, song: nil, duration: nil)) {
+                            AlbumTile(title: item.title, subtitle: nil, path: nil, localArtwork: item.track.artworkURL, client: nil)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        if let local = saved.first { cover = PageImages.local(local.artworkURL); tint = PageTint.color(of: cover) }
+        do {
+            page = try await model.reach { try await $0.artist(name: name, id: id, song: song) }.answer
+            problem = nil
+        } catch {
+            problem = ServerClient.describe(error)
+        }
+    }
+
+    private func loadCover() async {
+        guard let path = page?.cover, let image = await PageImages.load(path, client: model.client) else { return }
+        cover = image
+        tint = PageTint.color(of: image)
+    }
+}
+
+// MARK: - Album
+
+private enum AlbumSort: String, CaseIterable, Identifiable {
+    case dateAdded = "Date Added", standard = "Default Order", az = "Alphabetical (A to Z)", za = "Alphabetical (Z to A)"
+    var id: String { rawValue }
+}
+
+struct AlbumView: View {
+    let model: AppModel
+    let title: String
+    let artist: String?
+    let id: String?
+    let song: String?
+    let duration: Double?
+
+    @Environment(\.openPage) private var openPage
+    @State private var page: AlbumPage?
+    @State private var problem: Notice?
+    @State private var loading = true
+    @State private var art: UIImage?
+    @State private var sort = AlbumSort.standard
+    @State private var search = ""
+    @State private var searching = false
+    @FocusState private var searchFocused: Bool
+    @State private var aboutOpen = false
+    @State private var scrolled = false
+
+    private var songs: [PageSong] {
+        if let results = page?.tracks, !results.isEmpty {
+            return results.map { PageSong(result: $0, saved: model.savedTrack(for: $0)) }
+        }
+        return model.savedSongs(onAlbum: title, artist: artist).map { PageSong(saved: $0) }
+    }
+
+    private func arranged(_ songs: [PageSong]) -> [PageSong] {
+        var list = songs
+        let text = search.trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty {
+            list = list.filter { ([$0.title] + $0.artists).contains { $0.localizedStandardContains(text) } }
+        }
+        switch sort {
+        case .standard: return list
+        case .az: return list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .za: return list.sorted { $0.title.localizedStandardCompare($1.title) == .orderedDescending }
+        case .dateAdded:  // newest first; songs that aren't on the iPhone follow in album order
+            let have = list.filter { $0.dateAdded != nil }.sorted { ($0.dateAdded ?? .distantPast) > ($1.dateAdded ?? .distantPast) }
+            return have + list.filter { $0.dateAdded == nil }
+        }
+    }
+
+    private var artists: [PageArtist] {
+        if let found = page?.artists, !found.isEmpty { return found }
+        return artist.map { [PageArtist(name: $0, id: nil)] } ?? []
+    }
+
+    var body: some View {
+        let all = songs
+        let shown = arranged(all)
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            ScrollView {
+                VStack(spacing: 14) {
+                    header(shown)
+                    if let problem, page == nil { PageNotice(message: problem.message) }
+                    bulkStatus
+                    list(shown)
+                    footer(all)
+                }
+                .padding(.bottom, 30)
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 360 } action: { _, now in scrolled = now }
+        }
+        .safeAreaInset(edge: .top) { if searching { searchField } }
+        .environment(\.colorScheme, .dark)
+        .navigationTitle(scrolled ? (page?.title ?? title) : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar { toolbarItems(shown) }
+        .safeAreaInset(edge: .bottom) { PageToast(model: model) }
+        .task { await load() }
+        .task(id: page?.artwork) {
+            guard let image = await PageImages.load(page?.artwork, client: model.client) else { return }
+            art = image
+        }
+    }
+
+    // MARK: Parts
+
+    /// As in Apple Music: the artwork as a card, the title and artist centered under it, then Play and Shuffle.
+    private func header(_ shown: [PageSong]) -> some View {
+        VStack(spacing: 4) {
+            AlbumArtwork(image: art)
+                .padding(.horizontal, 40)
+                .padding(.top, 8)
+                .padding(.bottom, 14)
+            titleText
+                .font(.title2.bold())
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            artistLine
+            if let details = details { Text(details).font(.footnote).foregroundStyle(.white.opacity(0.6)) }
+            HStack(spacing: 12) {
+                Button { play(shown, shuffled: false) } label: {
+                    Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 32)
+                }
+                Button { play(shown, shuffled: true) } label: {
+                    Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity, minHeight: 32)
+                }
+            }
+            .font(.headline)
+            .foregroundStyle(.white)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .disabled(shown.isEmpty)
+            .padding(.top, 12)
+            if let about = page?.about, !about.isEmpty { aboutText(about) }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+    }
+
+    /// The title with the explicit mark inside the same text, so the line stays centered when it wraps.
+    private var titleText: Text {
+        let name = page?.title ?? title
+        guard page?.explicit == true else { return Text(verbatim: name) }
+        let mark = Text(Image(systemName: "e.square.fill")).foregroundStyle(.white.opacity(0.6))
+        return Text("\(name) \(mark)")
+    }
+
+    /// "Album · 2007"
+    private var details: String? {
+        let parts = [page?.kind, page?.year].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func aboutText(_ about: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(about)
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.7))
+                .lineLimit(aboutOpen ? nil : 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if about.count > 150 {
+                Button(aboutOpen ? "Less" : "More") { withAnimation(.smooth) { aboutOpen.toggle() } }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.top, 14)
+    }
+
+    private func play(_ shown: [PageSong], shuffled: Bool) {
+        let list = shuffled ? shown.shuffled() : shown
+        if let first = list.first { playSongs(list, from: first, model: model) }
+    }
+
+    /// Shown after the toolbar's search button is tapped; Cancel hides it and clears the text.
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+                TextField("Search this album", text: $search)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear")
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 40)
+            .glassEffect(.regular, in: .capsule)
+            Button("Cancel") {
+                search = ""
+                searchFocused = false
+                withAnimation(.smooth) { searching = false }
+            }
+            .foregroundStyle(.white)
+            .frame(minHeight: 44)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 6)
+        .onAppear { searchFocused = true }
+    }
+
+    private func list(_ shown: [PageSong]) -> some View {
+        LazyVStack(spacing: 0) {
+            ForEach(shown) { song in
+                PageSongRow(song: song, showArtwork: false, client: model.client, isCurrent: model.isCurrent(song),
+                            isPlaying: model.player.isPlaying, allowAlbumLink: false) {
+                    if model.isCurrent(song) { model.player.togglePlayPause() } else { playSongs(shown, from: song, model: model) }
+                } playNext: {
+                    if let queued = song.queued { model.enqueue(queued, next: true) }
+                } addToQueue: {
+                    if let queued = song.queued { model.enqueue(queued, next: false) }
+                }
+                Divider().padding(.leading, 56).opacity(0.3)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func footer(_ all: [PageSong]) -> some View {
+        if all.isEmpty, !loading {
+            Text("No songs from this album are saved on this iPhone.")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.6))
+                .padding()
+        } else if !all.isEmpty {
+            Text(summary(all))
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+        }
+    }
+
+    private func summary(_ all: [PageSong]) -> String {
+        var parts = [plural(all.count, "song")]
+        let length = page?.duration ?? all.compactMap(\.duration).reduce(0, +)
+        if length > 0 { parts.append("\(Int((length / 60).rounded())) min") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var artistLine: some View {
+        if artists.count == 1, let one = artists.first {
+            Button(one.name) { openArtist(one) }
+                .font(.title3)
+                .foregroundStyle(.white.opacity(0.7))
+                .multilineTextAlignment(.center)
+                .frame(minHeight: 36)
+        } else {
+            Menu(artists.map(\.name).joined(separator: ", ")) {
+                ForEach(artists, id: \.name) { one in Button(one.name) { openArtist(one) } }
+            }
+            .font(.title3)
+            .foregroundStyle(.white.opacity(0.7))
+            .multilineTextAlignment(.center)
+            .frame(minHeight: 36)
+        }
+    }
+
+    private func openArtist(_ artist: PageArtist) {
+        openPage(.artist(name: artist.name, id: artist.id, song: songs.first?.title))
+    }
+
+    @ViewBuilder
+    private var bulkStatus: some View {
+        if let bulk = model.bulk {
+            HStack {
+                ProgressView(value: Double(bulk.done), total: Double(max(bulk.total, 1)))
+                    .frame(maxWidth: 120)
+                Text("Saving \(min(bulk.done + 1, bulk.total)) of \(bulk.total)")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.8))
+                Spacer()
+                Button("Stop", action: model.cancelBulk)
+                    .buttonStyle(.glass)
+            }
+            .padding(.horizontal)
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func toolbarItems(_ shown: [PageSong]) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Button("Search", systemImage: "magnifyingglass") { withAnimation(.smooth) { searching = true } }
+                .disabled(searching)
+            Menu("Sort", systemImage: "arrow.up.arrow.down") {
+                Picker("Sort", selection: $sort) {
+                    ForEach(AlbumSort.allCases) { Text($0.rawValue).tag($0) }
+                }
+            }
+            Menu("More", systemImage: "ellipsis") {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { queueAll(shown, next: true) }
+                Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { queueAll(shown, next: false) }
+                if let share = page?.share, let url = URL(string: share) {
+                    ShareLink(item: url)
+                }
+            }
+        }
+    }
+
+    private func queueAll(_ shown: [PageSong], next: Bool) {
+        model.enqueue(shown.compactMap(\.queued), next: next, label: page?.title ?? title)
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        if let local = songs.first?.saved { art = PageImages.local(local.artworkURL) }
+        do {
+            page = try await model.reach { try await $0.album(title: title, artist: artist, id: id, song: song, duration: duration) }.answer
+            problem = nil
+        } catch {
+            problem = ServerClient.describe(error)
+        }
+    }
+}
+
+/// The album's artwork as a rounded card with a soft shadow, as Apple Music shows it.
+private struct AlbumArtwork: View {
+    let image: UIImage?
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.white.opacity(0.08))
+                        .overlay { Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.4)) }
+                }
+            }
+            .clipShape(.rect(cornerRadius: 12))
+            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+            .frame(maxWidth: 320)
+            .accessibilityHidden(true)
+    }
+}

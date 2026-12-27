@@ -1,0 +1,38 @@
+name: GlassRip
+options:
+  bundleIdPrefix: com.local
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+targets:
+  GlassRip:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: GlassRip
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: GlassRip
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.glassrip
+        INFOPLIST_FILE: GlassRip/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "1.6.0"
+        CURRENT_PROJECT_VERSION: "17"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ENABLE_PREVIEWS: YES
+
+schemes:
+  GlassRip:
+    build:
+      targets:
+        GlassRip: all
+    run:
+      config: Debug
+    archive:
+      config: Release

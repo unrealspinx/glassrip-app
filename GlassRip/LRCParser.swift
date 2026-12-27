@@ -1,0 +1,306 @@
+import Foundation
+
+/// A word, or a syllable of one, with the time it is sung. A space at the end of `text` ends the word.
+struct LyricWord: Hashable {
+    var text: String
+    var start: TimeInterval
+    var end: TimeInterval
+}
+
+/// One timed lyric line. `words` is empty when only the line's time is known.
+struct LyricLine: Identifiable, Hashable {
+    let id: Int
+    let time: TimeInterval
+    let text: String
+    var words: [LyricWord] = []
+    /// Adlibs, shown smaller under the line. Set by `LRCParser.display`.
+    var background: [LyricWord] = []
+    var backgroundText = ""
+    /// Set for a stretch without singing: the time it ends. Such a line has no text.
+    var pauseEnd: TimeInterval?
+
+    /// When the last word ends, if the words have times.
+    var end: TimeInterval? { (words + background).map(\.end).max() }
+}
+
+/// A small, forgiving LRC parser. Foundation only, so CI can test it outside the app.
+///
+/// Supports `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]`, `[mm:ss.xxx]` and `[mm:ss:xx]` timestamps,
+/// several timestamps on one line, `[offset:±milliseconds]`, and enhanced-LRC word times:
+/// `<00:12.34>Hello <00:12.80>world<00:13.20>`. Metadata tags and malformed lines are skipped.
+enum LRCParser {
+    static func parse(_ text: String) -> [LyricLine] {
+        var offset: TimeInterval = 0
+        var entries: [(time: TimeInterval, order: Int, text: String, words: [LyricWord])] = []
+
+        for rawLine in text.components(separatedBy: .newlines) {
+            var rest = Substring(rawLine.trimmingCharacters(in: .whitespaces))
+            var times: [TimeInterval] = []
+            while rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
+                let tag = rest[rest.index(after: rest.startIndex)..<close]
+                if let time = timestamp(tag) {
+                    times.append(time)
+                } else if let value = tagValue(tag, key: "offset"), let ms = Double(value) {
+                    offset = ms / 1000
+                }
+                rest = rest[rest.index(after: close)...]
+            }
+            guard !times.isEmpty else { continue }
+            let lyric = stripWordTimestamps(String(rest)).trimmingCharacters(in: .whitespaces)
+            let words = times.count == 1 ? timedWords(String(rest)) : []  // word times belong to one place in the song
+            for time in times {
+                entries.append((time: time, order: entries.count, text: lyric, words: words))
+            }
+        }
+
+        // A positive offset makes lyrics appear earlier.
+        let sorted = entries
+            .map { entry in
+                let words = entry.words.map {
+                    LyricWord(text: $0.text, start: max(0, $0.start - offset), end: max(0, $0.end - offset))
+                }
+                return (time: max(0, entry.time - offset), order: entry.order, text: entry.text, words: words)
+            }
+            .sorted { ($0.time, $0.order) < ($1.time, $1.order) }
+        return sorted.enumerated().map {
+            LyricLine(id: $0.offset, time: $0.element.time, text: $0.element.text, words: $0.element.words)
+        }
+    }
+
+    // MARK: Display
+
+    /// The lines as the player shows them: adlibs apart from the main words, and a pause wherever nobody
+    /// sings for a while. Ids are positions in the result.
+    static func display(_ parsed: [LyricLine]) -> [LyricLine] {
+        var result: [LyricLine] = []
+        var sungUntil: TimeInterval = 0
+        var isGuess = false  // the line before only has a start time
+        func add(_ line: LyricLine) {
+            result.append(LyricLine(id: result.count, time: line.time, text: line.text, words: line.words,
+                                    background: line.background, backgroundText: line.backgroundText,
+                                    pauseEnd: line.pauseEnd))
+        }
+        for (index, line) in parsed.enumerated() {
+            if line.text.isEmpty || line.text == "♪" {  // the line before ends here
+                if isGuess {
+                    sungUntil = line.time
+                    isGuess = false
+                }
+                continue
+            }
+            if line.time - sungUntil >= (isGuess ? 8 : 5) {
+                add(LyricLine(id: 0, time: sungUntil, text: "", pauseEnd: line.time))
+            }
+            let next = parsed[(index + 1)...].first { $0.time > line.time }?.time
+            add(separatingAdlibs(line, nextLine: next))
+            if isGuess { sungUntil = min(sungUntil, line.time) }
+            sungUntil = max(sungUntil, line.end ?? line.time + max(3, Double(line.text.count) * 0.12))
+            isGuess = line.words.isEmpty
+        }
+        return result
+    }
+
+    /// Moves "(whoa)" at the end of a line to its background vocals.
+    private static func separatingAdlibs(_ line: LyricLine, nextLine: TimeInterval? = nil) -> LyricLine {
+        var main = line.text.trimmingCharacters(in: .whitespaces)
+        while main.hasSuffix(")"), let open = main.lastIndex(of: "(") {
+            let before = main[..<open].trimmingCharacters(in: .whitespaces)
+            guard !before.isEmpty else { break }
+            main = before
+        }
+        guard main.count < line.text.count else { return line }
+        func plain(_ text: String) -> String { text.filter { $0 != "(" && $0 != ")" } }
+        let adlib = capitalized(plain(String(line.text.dropFirst(main.count))).trimmingCharacters(in: .whitespaces))
+        guard !adlib.isEmpty else { return line }
+        var words = line.words
+        var background: [LyricWord] = []
+        if !words.isEmpty {
+            let letters = main.filter { !$0.isWhitespace }.count
+            var seen = 0
+            var split = 0
+            while split < words.count, seen < letters {
+                seen += words[split].text.filter { !$0.isWhitespace }.count
+                split += 1
+            }
+            guard seen == letters, split < words.count else { return line }
+            background = words[split...].map { LyricWord(text: plain($0.text), start: $0.start, end: $0.end) }
+                .filter { !isBlank(Substring($0.text)) }
+            words = Array(words[..<split])
+            if let first = background.first { background[0].text = capitalized(first.text) }
+            if !background.isEmpty, background.allSatisfy({ $0.end - $0.start < 0.01 }),
+               let start = words.last?.end {
+                // Line lyrics write an adlib after the words it follows: it is sung once they end,
+                // before the next line, so it lights up in that gap (or overlaps the next line a little).
+                let count = Double(adlib.split(separator: " ").count)
+                let gap = min((nextLine ?? start + 2.5) - start, 2.5)
+                background = spread(adlib, from: start, to: start + max(gap, 0.3 * count))
+            }
+        }
+        return LyricLine(id: line.id, time: line.time, text: main, words: words,
+                         background: background, backgroundText: adlib)
+    }
+
+    /// Line lyrics often write adlibs in lower case; Apple Music starts them with a capital, as a line.
+    static func capitalized(_ text: String) -> String {
+        guard let first = text.firstIndex(where: \.isLetter), text[first].isLowercase else { return text }
+        return text.replacingCharacters(in: first...first, with: String(text[first]).uppercased())
+    }
+
+    /// Times for an adlib that no source times: its words share the span evenly by length.
+    private static func spread(_ text: String, from start: TimeInterval, to end: TimeInterval) -> [LyricWord] {
+        let pieces = text.split(separator: " ").map(String.init)
+        let total = Double(max(pieces.reduce(0) { $0 + $1.count }, 1))
+        var at = start
+        return pieces.enumerated().map { index, piece in
+            let length = (end - start) * Double(piece.count) / total
+            defer { at += length }
+            return LyricWord(text: index < pieces.count - 1 ? piece + " " : piece, start: at, end: at + length)
+        }
+    }
+
+    /// The line to show as current: the next one a moment early, but not while the last word is still sung.
+    static func currentIndex(of lines: [LyricLine], at time: TimeInterval, lead: TimeInterval = 0.15) -> Int? {
+        guard let next = index(of: lines, at: time + lead) else { return nil }
+        if next > 0, lines[next].time > time, let end = lines[next - 1].end, end > time { return next - 1 }
+        return next
+    }
+
+    /// Earlier lines whose words are still being sung after the next line has started.
+    static func stillSung(in lines: [LyricLine], before index: Int?, at time: TimeInterval) -> Set<Int> {
+        guard let index else { return [] }
+        return Set((max(0, index - 3)..<index).filter { lines[$0].end.map { $0 > time } ?? false })
+    }
+
+    // MARK: Words
+
+    /// The words of an enhanced-LRC line. Empty unless every word has a start and an end.
+    private static func timedWords(_ text: String) -> [LyricWord] {
+        var stamps: [(time: TimeInterval, range: Range<String.Index>)] = []
+        var from = text.startIndex
+        while let range = text.range(of: wordTimestamp, options: .regularExpression, range: from..<text.endIndex) {
+            if let time = timestamp(text[range].dropFirst().dropLast()) { stamps.append((time: time, range: range)) }
+            from = range.upperBound
+        }
+        guard stamps.count > 1, isBlank(text[..<stamps[0].range.lowerBound]) else { return [] }
+        var words: [LyricWord] = []
+        for (index, stamp) in stamps.enumerated() {
+            let following = index + 1 < stamps.count ? stamps[index + 1] : nil
+            let piece = text[stamp.range.upperBound..<(following?.range.lowerBound ?? text.endIndex)]
+            if isBlank(piece) {
+                if !piece.isEmpty, let last = words.last, !last.text.hasSuffix(" ") { words[words.count - 1].text += " " }
+                continue
+            }
+            guard let next = following else { return [] }
+            words.append(LyricWord(text: String(piece), start: stamp.time, end: max(stamp.time, next.time)))
+        }
+        return words
+    }
+
+    /// What stays together when a line wraps: the syllables of a word. Chinese and Japanese may break
+    /// anywhere. Letters that join (Arabic, Hindi) become one piece, so they keep their shapes.
+    static func wrapGroups(_ words: [LyricWord]) -> [[LyricWord]] {
+        var groups: [[LyricWord]] = []
+        var open = false
+        for word in words {
+            if open, let previous = groups.last?.last, !breaksAnywhere(previous.text), !breaksAnywhere(word.text) {
+                if joins(previous.text) && joins(word.text) {
+                    groups[groups.count - 1] = [LyricWord(text: previous.text + word.text, start: previous.start, end: word.end)]
+                } else {
+                    groups[groups.count - 1].append(word)
+                }
+            } else {
+                groups.append([word])
+            }
+            open = !word.text.hasSuffix(" ")
+        }
+        return groups
+    }
+
+    /// The start and end of each part of the same line split differently, as the pronunciations are.
+    /// Nil if the letters aren't the same.
+    static func times(of parts: [String], in words: [LyricWord]) -> [(start: TimeInterval, end: TimeInterval)]? {
+        var letters: [(character: Character, start: TimeInterval, end: TimeInterval)] = []
+        for word in words {
+            let characters = word.text.filter { !$0.isWhitespace }
+            let share = (word.end - word.start) / Double(max(characters.count, 1))
+            for (index, character) in characters.enumerated() {
+                letters.append((character: character, start: word.start + share * Double(index),
+                                end: word.start + share * Double(index + 1)))
+            }
+        }
+        var result: [(start: TimeInterval, end: TimeInterval)] = []
+        var at = 0
+        for part in parts {
+            let characters = Array(part.filter { !$0.isWhitespace })
+            guard !characters.isEmpty, at + characters.count <= letters.count,
+                  zip(characters, letters[at...]).allSatisfy({ $0 == $1.character }) else { return nil }
+            result.append((start: letters[at].start, end: letters[at + characters.count - 1].end))
+            at += characters.count
+        }
+        return at == letters.count ? result : nil
+    }
+
+    private static func breaksAnywhere(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x3040...0x30FF).contains($0.value) || (0x3400...0x9FFF).contains($0.value) }
+    }
+
+    private static func joins(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) || (0x0900...0x097F).contains($0.value) }
+    }
+
+    private static func isBlank(_ text: Substring) -> Bool {
+        text.allSatisfy(\.isWhitespace)
+    }
+
+    /// Index of the line being sung at `time`, or nil before the first line.
+    static func index(of lines: [LyricLine], at time: TimeInterval) -> Int? {
+        var low = 0
+        var high = lines.count - 1
+        var found: Int?
+        while low <= high {
+            let mid = (low + high) / 2
+            if lines[mid].time <= time {
+                found = mid
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
+        }
+        return found
+    }
+
+    static func timestamp<S: StringProtocol>(_ tag: S) -> TimeInterval? {
+        let parts = String(tag).components(separatedBy: ":")
+        guard parts.count == 2 || parts.count == 3, isDigits(parts[0]), let minutes = Int(parts[0]) else { return nil }
+        var secondsText = parts[1]
+        var fraction = parts.count == 3 ? parts[2] : ""
+        if parts.count == 2, let dot = secondsText.firstIndex(of: ".") {
+            fraction = String(secondsText[secondsText.index(after: dot)...])
+            secondsText = String(secondsText[..<dot])
+        }
+        guard (1...2).contains(secondsText.count), isDigits(secondsText),
+              let seconds = Int(secondsText), seconds < 60 else { return nil }
+        var value = Double(minutes * 60 + seconds)
+        if !fraction.isEmpty {
+            guard fraction.count <= 3, isDigits(fraction), let part = Double("0." + fraction) else { return nil }
+            value += part
+        }
+        return value
+    }
+
+    private static func isDigits(_ text: String) -> Bool {
+        !text.isEmpty && text.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    private static func tagValue<S: StringProtocol>(_ tag: S, key: String) -> String? {
+        let lower = tag.lowercased()
+        guard lower.hasPrefix(key + ":") else { return nil }
+        return String(lower.dropFirst(key.count + 1)).trimmingCharacters(in: .whitespaces)
+    }
+
+    private static let wordTimestamp = #"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>"#
+
+    private static func stripWordTimestamps(_ text: String) -> String {
+        text.replacingOccurrences(of: wordTimestamp, with: "", options: .regularExpression)
+    }
+}

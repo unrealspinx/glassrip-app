@@ -1,0 +1,557 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+import UIKit
+
+/// An artist or album page, pushed onto a tab's navigation stack. The IDs are YouTube Music's; without
+/// them the computer finds the page by name, and by one of its songs when there is one.
+enum MusicPage: Hashable {
+    case artist(name: String, id: String?, song: String?)
+    case album(title: String, artist: String?, id: String?, song: String?, duration: Double?)
+
+    var name: String {
+        switch self {
+        case .artist(let name, _, _): name
+        case .album(let title, _, _, _, _): title
+        }
+    }
+
+    /// The album, EP or single a saved song is on.
+    static func albumPage(of track: Track) -> MusicPage? {
+        guard let album = track.album, !album.isEmpty else { return nil }
+        return .album(title: album, artist: track.info.albumArtist ?? track.info.artists?.first,
+                      id: nil, song: track.title, duration: track.info.duration)
+    }
+
+    /// One page for each of a saved song's artists.
+    static func artistPages(of track: Track) -> [MusicPage] {
+        let names = track.info.artists ?? track.artist.map { [$0] } ?? []
+        return names.map { .artist(name: $0, id: nil, song: track.title) }
+    }
+
+    static func albumPage(of result: SearchResult) -> MusicPage? {
+        guard let album = result.album, !album.isEmpty else { return nil }
+        return .album(title: album, artist: result.artists?.first, id: result.albumId, song: result.title,
+                      duration: result.duration)
+    }
+
+    static func artistPages(of result: SearchResult) -> [MusicPage] {
+        if let refs = result.artistRefs, !refs.isEmpty {
+            return refs.map { .artist(name: $0.name, id: $0.id, song: result.title) }
+        }
+        return (result.artists ?? []).map { .artist(name: $0, id: nil, song: result.title) }
+    }
+}
+
+struct PageArtist: Decodable, Hashable {
+    var name: String
+    var id: String?
+}
+
+/// GET /artist.
+struct ArtistPage: Decodable {
+    struct Signature: Decodable, Hashable {
+        var url: String
+        var aspect: Double?
+    }
+
+    var id: String?
+    var name: String
+    var cover: String?
+    var bio: String?
+    var signature: Signature?
+    var songs: [SearchResult]?
+    var albums: [AlbumSummary]?
+    var singles: [AlbumSummary]?
+    var share: String?
+}
+
+/// An album, EP or single in an artist's lists.
+struct AlbumSummary: Decodable, Hashable, Identifiable {
+    var id: String
+    var title: String
+    var year: String?
+    var kind: String?
+    var explicit: Bool?
+    var artwork: String?
+}
+
+/// GET /album.
+struct AlbumPage: Decodable {
+    var id: String?
+    var title: String
+    var kind: String?
+    var year: String?
+    var artists: [PageArtist]?
+    var artwork: String?
+    var duration: Double?
+    var explicit: Bool?
+    /// A few sentences about the album, from Wikipedia.
+    var about: String?
+    var tracks: [SearchResult]?
+    var share: String?
+}
+
+/// A song waiting to play after Play Next or Add to Queue: saved on this iPhone, or prepared by the computer.
+enum QueuedSong: Hashable {
+    case saved(Track)
+    case result(SearchResult)
+
+    var title: String {
+        switch self {
+        case .saved(let track): track.title
+        case .result(let result): result.displayTitle
+        }
+    }
+
+    var artist: String? {
+        switch self {
+        case .saved(let track): track.artist
+        case .result(let result): result.artistText
+        }
+    }
+}
+
+/// Download All: songs saved one at a time without being played.
+struct BulkSave: Equatable {
+    var title: String
+    var total: Int
+    var done = 0
+    var failed = 0
+}
+
+/// A song on a page: from the computer (`result`), saved on this iPhone (`saved`), or both.
+struct PageSong: Identifiable {
+    let id: String
+    let title: String
+    let artists: [String]
+    let duration: Double?
+    let explicit: Bool
+    let number: Int?
+    let artwork: String?
+    let result: SearchResult?
+    let saved: Track?
+
+    var dateAdded: Date? { saved?.info.dateAdded }
+    var queued: QueuedSong? {
+        if let saved { return QueuedSong.saved(saved) }
+        if let result { return QueuedSong.result(result) }
+        return nil
+    }
+}
+
+extension PageSong {
+    init(result: SearchResult, saved: Track?) {
+        id = result.key
+        title = result.displayTitle
+        artists = result.artists ?? []
+        duration = result.duration ?? saved?.info.duration
+        explicit = result.explicit == true
+        number = result.trackNumber
+        artwork = result.artwork
+        self.result = result
+        self.saved = saved
+    }
+
+    init(saved track: Track) {
+        id = track.id
+        title = track.title
+        artists = track.info.artists ?? track.artist.map { [$0] } ?? []
+        duration = track.info.duration
+        explicit = track.info.explicit == true
+        number = track.info.trackNumber
+        artwork = nil
+        result = nil
+        saved = track
+    }
+}
+
+/// Comparing names and titles from different sources.
+enum Names {
+    /// Lower case, without accents or punctuation. A name made only of symbols stays as it is.
+    static func plain(_ text: String?) -> String {
+        guard let text else { return "" }
+        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+        let words = folded.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        return words.isEmpty ? folded.trimmingCharacters(in: .whitespaces) : words.joined(separator: " ")
+    }
+
+    /// A title without bracketed parts or featured artists: "luther (with SZA)" is "luther".
+    static func baseTitle(_ title: String?) -> String {
+        guard let title else { return "" }
+        var text = title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\s+(feat\.?|ft\.?|featuring)\s.*$"#, with: "",
+                                         options: [.regularExpression, .caseInsensitive])
+        let base = plain(text)
+        return base.isEmpty ? plain(title) : base
+    }
+}
+
+/// Plays a page's songs from `song` on, in the order shown: through the computer when the page came from
+/// it (saved songs still play from the iPhone), otherwise from the library.
+@MainActor
+func playSongs(_ songs: [PageSong], from song: PageSong, model: AppModel) {
+    let results = songs.compactMap(\.result)
+    if let result = song.result, results.count == songs.count {
+        return model.play(result, in: results)
+    }
+    if let track = song.saved {
+        model.play(track, in: songs.compactMap(\.saved))
+    }
+}
+
+// MARK: - Images
+
+/// Images for pages, loaded through the computer (or from Wikimedia for signatures) and kept for the session.
+@MainActor
+enum PageImages {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func load(_ path: String?, client: ServerClient?) async -> UIImage? {
+        guard let path else { return nil }
+        if let hit = cache.object(forKey: path as NSString) { return hit }
+        guard let client, let data = try? await client.data(path: path), let image = UIImage(data: data) else { return nil }
+        cache.setObject(image, forKey: path as NSString)
+        return image
+    }
+
+    /// A signature from Wikimedia, only if it has transparency: a scan on paper can't be drawn as ink.
+    static func signature(_ address: String) async -> UIImage? {
+        guard let url = URL(string: address), url.scheme == "https", url.host() == "upload.wikimedia.org" else { return nil }
+        if let hit = cache.object(forKey: address as NSString) { return hit }
+        guard let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: data), let alpha = image.cgImage?.alphaInfo else { return nil }
+        switch alpha {
+        case .none, .noneSkipFirst, .noneSkipLast: return nil
+        default: break
+        }
+        cache.setObject(image, forKey: address as NSString)
+        return image
+    }
+
+    static func local(_ url: URL?) -> UIImage? {
+        url.flatMap { UIImage(contentsOfFile: $0.path(percentEncoded: false)) }
+    }
+}
+
+/// The colour behind a page: the average of the bottom of its cover, dark enough for white text.
+enum PageTint {
+    static let fallback = Color(white: 0.11)
+
+    static func color(of image: UIImage?) -> Color {
+        guard let image, let input = CIImage(image: image), !input.extent.isEmpty, !input.extent.isInfinite else {
+            return fallback
+        }
+        let extent = input.extent
+        let filter = CIFilter.areaAverage()
+        filter.inputImage = input
+        filter.extent = CGRect(x: extent.minX, y: extent.minY, width: extent.width, height: extent.height * 0.2)
+        guard let output = filter.outputImage else { return fallback }
+        var pixel = [UInt8](repeating: 0, count: 4)
+        CIContext(options: [.workingColorSpace: NSNull()])
+            .render(output, toBitmap: &pixel, rowBytes: 4,
+                    bounds: CGRect(x: output.extent.minX, y: output.extent.minY, width: 1, height: 1),
+                    format: .RGBA8, colorSpace: nil)
+        var red = Double(pixel[0]) / 255
+        var green = Double(pixel[1]) / 255
+        var blue = Double(pixel[2]) / 255
+        let light = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        if light > 0.28 {  // white text on it keeps well above 4.5:1
+            let scale = 0.28 / light
+            red *= scale
+            green *= scale
+            blue *= scale
+        }
+        return Color(red: red, green: green, blue: blue)
+    }
+}
+
+// MARK: - Shared views
+
+/// A cover across the top of a page, fading into the page's colour.
+struct PageCover: View {
+    let image: UIImage?
+    let tint: Color
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    LinearGradient(colors: [tint.opacity(0.6), tint], startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .clipped()
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Play, and the shuffle beside it.
+struct PageActions: View {
+    let enabled: Bool
+    /// The round button after Play: Download All on an album. Hidden when nil.
+    var plus: (() -> Void)?
+    var plusEnabled = true
+    let play: (_ shuffled: Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Button { play(true) } label: {
+                Image(systemName: "shuffle")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 50, height: 50)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .accessibilityLabel("Shuffle")
+
+            Button { play(false) } label: {
+                Label("Play", systemImage: "play.fill")
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)  // the button keeps its size at the largest text sizes
+                    .foregroundStyle(.black)
+                    .frame(width: 150, height: 50)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .tint(.white)
+
+            if let plus {
+                Button(action: plus) {
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.semibold))
+                        .frame(width: 50, height: 50)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .disabled(!plusEnabled)
+                .accessibilityLabel("Download All")
+            }
+        }
+        .disabled(!enabled)
+    }
+}
+
+/// A song on an album or artist page: its number or artwork, title, artists and length, and a menu.
+struct PageSongRow: View {
+    let song: PageSong
+    let showArtwork: Bool
+    let client: ServerClient?
+    let isCurrent: Bool
+    let isPlaying: Bool
+    var allowAlbumLink = true
+    let tap: () -> Void
+    let playNext: () -> Void
+    let addToQueue: () -> Void
+    @Environment(\.openPage) private var openPage
+
+    private var albumPage: MusicPage? {
+        guard allowAlbumLink else { return nil }
+        if let result = song.result { return MusicPage.albumPage(of: result) }
+        if let saved = song.saved { return MusicPage.albumPage(of: saved) }
+        return nil
+    }
+
+    private var artistPages: [MusicPage] {
+        if let result = song.result { return MusicPage.artistPages(of: result) }
+        if let saved = song.saved { return MusicPage.artistPages(of: saved) }
+        return []
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: tap) {
+                HStack(spacing: 12) {
+                    leading
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(song.title)
+                                .font(.body)
+                                .foregroundStyle(isCurrent ? Color.accentColor : Color.primary)
+                                .rowLineLimit(1)
+                            if song.explicit {
+                                Image(systemName: "e.square.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Explicit")
+                            }
+                        }
+                        if !song.artists.isEmpty {
+                            Text(song.artists.joined(separator: ", "))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .rowLineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if song.saved?.isSaved == true {  // not for a song that is only streaming
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Saved on iPhone")
+                    }
+                    if let duration = song.duration, duration > 0 {
+                        Text(PlaybackScrubber.format(duration))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(isCurrent ? (isPlaying ? "Pauses" : "Resumes") : "Plays this song")
+            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+
+            Menu {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward", action: playNext)
+                Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward", action: addToQueue)
+                GoToButtons(album: albumPage, artists: artistPages) { openPage($0) }
+                if let saved = song.saved {
+                    ShareLink(item: saved.audioURL)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(.secondary)
+            .accessibilityLabel("More for \(song.title)")
+        }
+        .padding(.horizontal)
+        .frame(minHeight: 56)
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if showArtwork {
+            if let saved = song.saved {
+                ArtworkView(url: saved.artworkURL, size: 48, cornerRadius: 6)
+            } else {
+                RemoteArtwork(path: song.artwork, client: client, size: 48, cornerRadius: 6)
+            }
+        } else {
+            Group {
+                if isCurrent {
+                    Image(systemName: isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
+                        .foregroundStyle(Color.accentColor)
+                } else {
+                    Text(song.number.map { String($0) } ?? "")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .font(.body.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)  // "12" still fits at the largest text sizes
+            .frame(width: 28)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// An album, EP or single in a horizontal list.
+struct AlbumTile: View {
+    let title: String
+    let subtitle: String?
+    let path: String?
+    let localArtwork: URL?
+    let client: ServerClient?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if path == nil, localArtwork != nil {
+                ArtworkView(url: localArtwork, size: 160, cornerRadius: 10)
+            } else {
+                RemoteArtwork(path: path, client: client, size: 160, cornerRadius: 10)
+            }
+            Text(title)
+                .font(.subheadline)
+                .rowLineLimit(1)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .rowLineLimit(1)
+            }
+        }
+        .frame(width: 160, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// "Go to Album" and "Go to Artist" for a song's menu; several artists get a submenu.
+struct GoToButtons: View {
+    let album: MusicPage?
+    let artists: [MusicPage]
+    let open: (MusicPage) -> Void
+
+    var body: some View {
+        if let album {
+            Button("Go to Album", systemImage: "square.stack") { open(album) }
+        }
+        if artists.count == 1, let artist = artists.first {
+            Button("Go to Artist", systemImage: "music.microphone") { open(artist) }
+        } else if artists.count > 1 {
+            Menu("Go to Artist", systemImage: "music.microphone") {
+                ForEach(artists, id: \.self) { artist in
+                    Button(artist.name) { open(artist) }
+                }
+            }
+        }
+    }
+}
+
+/// Opens an artist or album page on the tab being used. Set once in ContentView.
+struct OpenPage {
+    var run: (MusicPage) -> Void = { _ in }
+    func callAsFunction(_ page: MusicPage) { run(page) }
+}
+
+private struct OpenPageKey: EnvironmentKey {
+    static let defaultValue = OpenPage()
+}
+
+extension EnvironmentValues {
+    var openPage: OpenPage {
+        get { self[OpenPageKey.self] }
+        set { self[OpenPageKey.self] = newValue }
+    }
+}
+
+/// The page for a `MusicPage` value.
+struct MusicPageView: View {
+    let model: AppModel
+    let page: MusicPage
+
+    var body: some View {
+        switch page {
+        case .artist(let name, let id, let song):
+            ArtistView(model: model, name: name, id: id, song: song)
+        case .album(let title, let artist, let id, let song, let duration):
+            AlbumView(model: model, title: title, artist: artist, id: id, song: song, duration: duration)
+        }
+    }
+}
+
+/// Shown under a page's buttons when it couldn't come from the computer.
+struct PageNotice: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "wifi.slash")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+    }
+}

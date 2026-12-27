@@ -1,0 +1,431 @@
+import Foundation
+
+/// A message for the user plus the underlying diagnostic.
+struct Notice: Equatable {
+    enum Kind { case success, warning, error }
+    var kind: Kind
+    var message: String
+    var detail: String?
+}
+
+struct ServerError: LocalizedError {
+    var message: String
+    var detail: String?
+    var code: String?
+    var errorDescription: String? { message }
+    var notice: Notice { Notice(kind: .error, message: message, detail: detail) }
+}
+
+/// A track the computer is preparing or has prepared, from POST /resolve and GET /tracks/<key>.
+struct PreparedTrack: Decodable {
+    struct Lyrics: Decodable {
+        var plain: String?
+        var synced: String?
+        var source: String?
+        var syncedSource: String?
+        var instrumental: Bool?
+        var wordSync: Bool?
+    }
+    struct Artwork: Decodable {
+        var mimeType: String?
+        var base64: String?
+    }
+    var key: String
+    var stage: String?
+    var filename: String?
+    var contentType: String?
+    var size: Int64?
+    var etag: String?
+    var track: TrackInfo?
+    var lyrics: Lyrics?
+    var artwork: Artwork?
+    /// The quality of the copy these bytes come from (lossless copies are under the song's own key).
+    var audioQuality: AudioQuality?
+    var error: String?
+    var detail: String?
+    var code: String?
+
+    var info: TrackInfo {
+        var info = Self.info(track, lyrics)
+        info.audioQuality = audioQuality
+        return info
+    }
+    var artworkData: (data: Data, ext: String)? { Self.file(artwork) }
+
+    /// The track record to save, with the lyrics details filled in.
+    static func info(_ track: TrackInfo?, _ lyrics: Lyrics?) -> TrackInfo {
+        var info = track ?? TrackInfo()
+        info.plainLyrics = lyrics?.plain
+        info.lyricsSource = lyrics?.source
+        info.syncedLyricsSource = lyrics?.syncedSource
+        info.instrumental = lyrics?.instrumental
+        info.wordSync = lyrics?.wordSync
+        return info
+    }
+
+    static func file(_ artwork: Artwork?) -> (data: Data, ext: String)? {
+        guard let base64 = artwork?.base64, let data = Data(base64Encoded: base64) else { return nil }
+        return (data, artwork?.mimeType == "image/png" ? "png" : "jpg")
+    }
+}
+
+/// New details for a saved track, from POST /refresh.
+struct JobStatus: Decodable {
+    var stage: String?
+    var track: TrackInfo?
+    var lyrics: PreparedTrack.Lyrics?
+    var artwork: PreparedTrack.Artwork?
+
+    var info: TrackInfo { PreparedTrack.info(track, lyrics) }
+    var artworkFile: (data: Data, ext: String)? { PreparedTrack.file(artwork) }
+}
+
+/// One playable search result from GET /search.
+struct SearchResult: Decodable, Identifiable, Hashable {
+    var key: String
+    var url: String
+    var title: String?
+    var artists: [String]?
+    var album: String?
+    var duration: Double?
+    var explicit: Bool?
+    var source: String?
+    var artwork: String?
+    /// YouTube Music's IDs for the album and for each artist, for their pages.
+    var albumId: String?
+    var artistRefs: [PageArtist]?
+    /// On an album page.
+    var trackNumber: Int?
+
+    var id: String { key }
+    var displayTitle: String { title ?? "Untitled" }
+    var artistText: String? { artists.flatMap { $0.isEmpty ? nil : $0.joined(separator: ", ") } }
+    var sourceName: String { Self.sourceName(source) }
+
+    static func sourceName(_ source: String?) -> String {
+        switch source {
+        case "jiosaavn": "JioSaavn"
+        case "youtube": "YouTube"
+        default: "YouTube Music"
+        }
+    }
+}
+
+/// Where a text search looks. Auto asks JioSaavn first, then YouTube Music.
+enum SearchSource: String, CaseIterable {
+    case auto, jiosaavn, youtube
+
+    var name: String {
+        switch self {
+        case .auto: "Auto"
+        case .jiosaavn: "JioSaavn"
+        case .youtube: "YouTube"
+        }
+    }
+}
+
+/// GET /search: the results, and why they aren't from the first choice of source, if so.
+struct SearchAnswer: Decodable {
+    var results: [SearchResult]
+    var notice: String?
+}
+
+/// GET /search/artist: the artist named exactly what was searched, with a picture (Spotify's, else Apple
+/// Music's, else YouTube Music's) and the YouTube Music ID their page opens with.
+struct SearchArtist: Decodable, Hashable {
+    var name: String
+    var id: String
+    var image: String?
+}
+
+/// An HTTPS source the computer asks for audio, as GET /sources describes it. Its manifest URL stays on the computer.
+struct AudioSource: Decodable, Identifiable, Equatable {
+    struct Status: Decodable, Equatable {
+        var state: String?
+        var message: String?
+    }
+    var id: String
+    var name: String
+    var role: String?
+    var address: String?
+    var enabled: Bool
+    var status: Status?
+
+    var roleName: String { role == "audio-resolver" ? "Audio Resolver" : role ?? "Unknown" }
+    var statusText: String { !enabled ? "Off" : status?.message ?? "Not used yet" }
+}
+
+struct SourceList: Decodable, Equatable {
+    /// "fast" or "lossless": how long a song waits for a source.
+    var mode: String
+    var sources: [AudioSource]
+}
+
+struct SourceManifest: Decodable {
+    var name: String
+    var capabilities: [String]?
+}
+
+/// Talks to server.py: over plain HTTP at home, or over HTTPS through the computer's online address.
+struct ServerClient {
+    let base: URL
+    let token: String
+
+    init?(address: String, token: String) {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return nil }
+        if !text.contains("://") { text = "http://" + text }
+        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", url.host() != nil else { return nil }
+        base = url
+        self.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func request(_ path: String, timeout: TimeInterval) -> URLRequest {
+        var request = URLRequest(url: base.appending(path: path), timeoutInterval: timeout)
+        if !token.isEmpty { request.setValue(token, forHTTPHeaderField: "X-GlassRip-Token") }
+        return request
+    }
+
+    /// Whether a GlassRip server is at this address, within two seconds. Sends no token, so another
+    /// device that has this address on a different network learns nothing.
+    func answers() async -> Bool {
+        let probe = URLRequest(url: base.appending(path: "health"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+        guard let (_, response) = try? await URLSession.shared.data(for: probe) else { return false }
+        return (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Server")?.hasPrefix("GlassRip") == true
+    }
+
+    func health() async throws -> [String: Any] {
+        let (data, response) = try await URLSession.shared.data(for: request("health", timeout: 10))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Self.serverError(status: status, data: data) }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    }
+
+    /// Songs from JioSaavn or YouTube through the computer. Cancelling the task cancels the request.
+    /// Servers before JioSaavn support ignore `source` and search YouTube Music.
+    func search(_ query: String, source: SearchSource) async throws -> SearchAnswer {
+        var get = request("search", timeout: 30)
+        get.url = get.url?.appending(queryItems: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "source", value: source.rawValue)])
+        return try JSONDecoder().decode(SearchAnswer.self, from: try await send(get))
+    }
+
+    /// The artist called exactly `query`, or nil. Servers before 1.5.1 answer 404.
+    func searchArtist(_ query: String) async throws -> SearchArtist? {
+        struct Answer: Decodable { var artist: SearchArtist? }
+        var get = request("search/artist", timeout: 20)
+        get.url = get.url?.appending(queryItems: [URLQueryItem(name: "q", value: query)])
+        return try JSONDecoder().decode(Answer.self, from: try await send(get)).artist
+    }
+
+    /// The album's animated artwork as MP4, or nil if there is none. The computer looks for it after preparing
+    /// the audio: ask at `tracks/<key>/motion` for a streamed track, or `jobs/<id>/motion` after a refresh.
+    /// `definite` is true when the server answered for sure: a clip, or "this album has no animated artwork".
+    /// It is false when the computer couldn't be reached, refused the token or never finished.
+    func motion(_ path: String) async -> (clip: Data?, definite: Bool) {
+        for _ in 0..<40 {
+            guard let (data, response) = try? await URLSession.shared.data(for: request(path, timeout: 20)),
+                  let status = (response as? HTTPURLResponse)?.statusCode else { return (nil, false) }
+            if status == 200 { return (data, true) }
+            if status == 404 {
+                let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                return (nil, reply?["code"] as? String == "no_motion")
+            }
+            guard status == 202 else { return (nil, false) }
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+        return (nil, false)
+    }
+
+    /// POST /refresh. Current titles, artwork and lyrics for a track that is already on the iPhone.
+    func refresh(_ track: Track, duration: Double?, jobID: String) async throws -> JobStatus {
+        var post = request("refresh", timeout: 90)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["job": jobID, "title": track.title]
+        body["artists"] = track.info.artists ?? track.artist.map { [$0] }
+        body["album"] = track.album
+        body["duration"] = duration
+        body["key"] = track.key  // JioSaavn songs keep JioSaavn's own details
+        post.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: post)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Self.serverError(status: status, data: data) }
+        return try JSONDecoder().decode(JobStatus.self, from: data)
+    }
+
+    /// Asks the computer to prepare a link. Returns at once with its stage; ready when already cached.
+    /// `prefetch` marks the next song in the queue, which the computer prepares without delaying a tap.
+    func resolve(_ link: String, prefetch: Bool = false) async throws -> PreparedTrack {
+        var post = request("resolve", timeout: 20)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["url": link]
+        if prefetch { body["prefetch"] = true }
+        if await OpusSupport.playable { body["audio"] = "opus" }  // smaller files; servers before 1.4.4 ignore it
+        if LosslessPolicy.allowedNow { body["lossless"] = true }  // the music folder's file, if one matches, or a source's
+        post.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try JSONDecoder().decode(PreparedTrack.self, from: try await send(post))
+    }
+
+    /// The track's stage. With `wait`, the computer answers as soon as the stage changes, or after that
+    /// many seconds (servers before 1.4.2 answer at once).
+    func status(_ key: String, wait: Int = 0) async throws -> PreparedTrack {
+        var get = request("tracks/\(key)", timeout: TimeInterval(15 + wait))
+        if wait > 0 { get.url = get.url?.appending(queryItems: [URLQueryItem(name: "wait", value: String(wait))]) }
+        return try JSONDecoder().decode(PreparedTrack.self, from: try await send(get))
+    }
+
+    /// Lets the computer start finding a song's audio, artwork and lyrics before it is tapped. Best effort:
+    /// failures, and servers without this route, are ignored.
+    func lookup(_ link: String) async {
+        var post = request("lookup", timeout: 10)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        post.httpBody = try? JSONSerialization.data(withJSONObject: ["url": link])
+        _ = try? await URLSession.shared.data(for: post)
+    }
+
+    /// GET /artist: an artist's page, by YouTube Music channel ID, or found by name and one of their songs.
+    func artist(name: String, id: String?, song: String?) async throws -> ArtistPage {
+        try await page("artist", ["id": id, "name": name, "song": song])
+    }
+
+    /// GET /album: an album, EP or single, by YouTube Music ID, or found by title, artist and one of its songs.
+    func album(title: String, artist: String?, id: String?, song: String?, duration: Double?) async throws -> AlbumPage {
+        try await page("album", ["id": id, "title": title, "artist": artist, "song": song,
+                                 "duration": duration.map { String(format: "%.0f", $0) }])
+    }
+
+    private func page<Page: Decodable>(_ path: String, _ fields: [String: String?]) async throws -> Page {
+        var get = request(path, timeout: 30)
+        let items = fields.compactMap { field in field.value.map { URLQueryItem(name: field.key, value: $0) } }
+        get.url = get.url?.appending(queryItems: items)
+        return try JSONDecoder().decode(Page.self, from: try await send(get))
+    }
+
+    // MARK: Sources
+
+    /// GET /sources. Every change below answers with the whole list too.
+    func sources() async throws -> SourceList {
+        try await sourceAnswer(request("sources", timeout: 15))
+    }
+
+    func addSource(_ url: String, name: String) async throws -> SourceList {
+        try await changeSources("sources", ["url": url, "name": name])
+    }
+
+    func updateSource(_ id: String, name: String? = nil, enabled: Bool? = nil) async throws -> SourceList {
+        var body: [String: Any] = ["id": id]
+        body["name"] = name
+        body["enabled"] = enabled
+        return try await changeSources("sources/update", body)
+    }
+
+    func setSourceMode(_ mode: String) async throws -> SourceList {
+        try await changeSources("sources/update", ["mode": mode])
+    }
+
+    func testSource(_ id: String) async throws -> SourceList {
+        try await changeSources("sources/test", ["id": id])
+    }
+
+    func removeSource(_ id: String) async throws -> SourceList {
+        try await changeSources("sources/remove", ["id": id])
+    }
+
+    /// Reads a manifest without adding the source.
+    func testSource(url: String) async throws -> SourceManifest {
+        struct Answer: Decodable { var manifest: SourceManifest }
+        let answer: Answer = try await changeSources("sources/test", ["url": url])
+        return answer.manifest
+    }
+
+    private func changeSources<Answer: Decodable>(_ path: String, _ body: [String: Any]) async throws -> Answer {
+        var post = request(path, timeout: 30)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        post.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await sourceAnswer(post)
+    }
+
+    private func sourceAnswer<Answer: Decodable>(_ request: URLRequest) async throws -> Answer {
+        do {
+            return try JSONDecoder().decode(Answer.self, from: try await send(request))
+        } catch let error as ServerError where error.code == "server_outdated" {
+            throw ServerError(message: "The GlassRip server on your computer is too old for sources. Update it as the README describes, then try again.",
+                              detail: error.detail, code: error.code)
+        }
+    }
+
+    func streamURL(_ key: String) -> URL { base.appending(path: "stream/\(key)") }
+
+    /// Small files from the computer, such as search artwork (`art/<key>`).
+    func data(path: String) async throws -> Data {
+        try await send(request(path, timeout: 15))
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            let error = Self.serverError(status: status, data: data)
+            if error.code == "not_found" {  // a route this server doesn't have
+                throw ServerError(message: "The GlassRip server on your computer is too old to stream. Update it as the README describes, then try again.",
+                                  detail: error.message, code: "server_outdated")
+            }
+            throw error
+        }
+        return data
+    }
+
+    static func serverError(status: Int, data: Data) -> ServerError {
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let message = json?["error"] as? String ?? "The computer answered with HTTP \(status)."
+        var detail = json?["detail"] as? String
+        if detail == nil, json == nil, let text = String(data: data.prefix(300), encoding: .utf8), !text.isEmpty {
+            detail = text
+        }
+        return ServerError(message: message, detail: detail, code: json?["code"] as? String)
+    }
+
+    /// An away-from-home address without its key: GlassRip can only try the address at home, which
+    /// times out off Wi-Fi. Saying so beats "took too long".
+    static var missingAwayKey: Bool {
+        let defaults = UserDefaults.standard
+        let address = (defaults.string(forKey: "onlineAddress") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = (defaults.string(forKey: "onlineKey") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return !address.isEmpty && key.isEmpty
+    }
+
+    static let missingAwayKeyMessage = "Couldn't reach the computer at home, and the away-from-home key is missing. "
+        + "In GlassRip on your computer, open Away from Home, scan its code with the Camera, and tap Use in the question that appears."
+
+    /// Turns networking errors into guidance without hiding the original error.
+    static func describe(_ error: Error) -> Notice {
+        if let error = error as? ServerError { return error.notice }
+        guard let urlError = error as? URLError else {
+            return Notice(kind: .error, message: error.localizedDescription, detail: String(describing: error))
+        }
+        let detail = "\(urlError.localizedDescription) (URLError \(urlError.code.rawValue))"
+        if String(describing: urlError.userInfo).contains("Local network prohibited") {
+            return Notice(kind: .error,
+                          message: "iOS is blocking local network access. Turn on GlassRip in Settings › Privacy & Security › Local Network.",
+                          detail: detail)
+        }
+        switch urlError.code {
+        case .timedOut where missingAwayKey, .cannotConnectToHost where missingAwayKey, .cannotFindHost where missingAwayKey:
+            return Notice(kind: .error, message: missingAwayKeyMessage, detail: detail)
+        case .timedOut:
+            return Notice(kind: .error, message: "The computer took too long to answer.", detail: detail)
+        case .cannotConnectToHost, .cannotFindHost, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed:
+            return Notice(kind: .error,
+                          message: "Couldn't reach the computer. Check that GlassRip is running there. At home, use the same Wi-Fi, turn on Local Network access for GlassRip, and allow Python through the firewall. Elsewhere, the computer must be on with Away from Home turned on.",
+                          detail: detail)
+        case .cancelled:
+            return Notice(kind: .warning, message: "Cancelled.", detail: detail)
+        default:
+            return Notice(kind: .error, message: urlError.localizedDescription, detail: detail)
+        }
+    }
+}
