@@ -368,6 +368,9 @@ final class AppModel {
         requestTask = Task { await prepare(request, link: link) }
     }
 
+    /// Pages on screen with a white cover: the tab bar's selected tab turns black over them.
+    var lightPages: Set<UUID> = []
+
     /// The server is being restarted from Settings, and how that ended.
     private(set) var isRestarting = false
     var restartNotice: Notice?

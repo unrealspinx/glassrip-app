@@ -279,6 +279,7 @@ private struct EqualizerGraph: View {
                 }
             }
             .frame(height: labelHeight)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)  // six labels side by side have no room for more
             .accessibilityHidden(true)
         }
         .sensoryFeedback(.selection, trigger: held.map { gains[$0] == 0 } ?? false)

@@ -320,6 +320,8 @@ struct AlbumView: View {
     var isPlaylistLink = false
 
     @Environment(\.openPage) private var openPage
+    @State private var pageID = UUID()
+    @State private var isShown = false
     @State private var page: AlbumPage?
     @State private var problem: Notice?
     @State private var loading = true
@@ -402,6 +404,15 @@ struct AlbumView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(scheme, for: .navigationBar)
+        .onAppear {
+            isShown = true
+            markLight()
+        }
+        .onDisappear {
+            isShown = false
+            markLight()
+        }
+        .onChange(of: scheme) { markLight() }
         .toolbar { toolbarItems(shown) }
         .safeAreaInset(edge: .bottom) { PageToast(model: model) }
         .task { await load() }
@@ -419,6 +430,10 @@ struct AlbumView: View {
 
     /// The cover from edge to edge, 1:1, or the animated one, 3:4, flows down behind the songs.
     private var still: MeltingStill? { motion == nil ? art : (motionStill ?? art) }
+
+    private func markLight() {
+        if isShown && scheme == .light { model.lightPages.insert(pageID) } else { model.lightPages.remove(pageID) }
+    }
 
     /// Black text on a white cover.
     private var scheme: ColorScheme { still?.isLight == true ? .light : .dark }

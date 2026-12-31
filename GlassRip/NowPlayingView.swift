@@ -637,7 +637,7 @@ private struct ArtworkBackdrop: View {
             UIColor(red: CGFloat(pixels[start]) / 255, green: CGFloat(pixels[start + 1]) / 255,
                     blue: CGFloat(pixels[start + 2]) / 255, alpha: 1)
                 .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
-            if light { return Color(hue: hue, saturation: min(saturation, 0.3), brightness: max(brightness, 0.86)) }
+            if light { return Color(hue: hue, saturation: min(saturation, 0.3), brightness: max(brightness, 0.95)) }
             return Color(hue: hue, saturation: min(saturation, 0.75), brightness: min(max(brightness * 0.6, 0.14), 0.36))
         }
     }

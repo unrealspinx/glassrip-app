@@ -63,7 +63,7 @@ struct SourcesView: View {
         ), titleVisibility: .visible, presenting: removing) { source in
             Button("Remove", role: .destructive) { change { try await $0.removeSource(source.id) } }
         } message: { _ in
-            Text("The computer forgets its URL and the audio it prepared from it. Songs saved on this iPhone stay.")
+            Text("The computer forgets its URL. Audio it already prepared from it is kept, and songs saved on this iPhone stay.")
         }
     }
 

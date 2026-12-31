@@ -62,21 +62,27 @@ enum ArtFlow {
             return max(abs(away.x), abs(away.y), abs(away.z)) <= 28
         }
         guard fits.filter({ $0 }).count * 4 >= edge.count * 3 else { return edge }
-        return zip(edge, fits).map { $1 ? $0 : common }
+        return edge.indices.map { column in  // and the columns beside it, which have a little of it
+            let near = max(0, column - 1)...min(edge.count - 1, column + 1)
+            return fits[near].allSatisfy { $0 } ? edge[column] : common
+        }
     }
 
     static func light(_ color: SIMD3<Float>) -> Float {
         (0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z) / 255
     }
 
+    /// How soft the stripes are at the end, in columns: more of it turned a cover of many colours into plain brown.
+    private static let softest: Float = 3.5
+
     /// Stripes as sharp as the cover where they start, softer the further down they get.
     static func image(from edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
-        picture((0..<rows).map { softened(edge, by: 11 * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
+        picture((0..<rows).map { softened(edge, by: softest * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
     }
 
     /// Only the last row of `image`: what the flow has become at its end.
     static func end(of edge: [SIMD3<Float>]) -> CGImage? {
-        let last = softened(edge, by: 11)
+        let last = softened(edge, by: softest)
         return picture([last, last])
     }
 

@@ -39,7 +39,7 @@ struct ContentView: View {
                 SearchTab(model: model, query: $query, path: $searchPath, hasServer: !(server.isEmpty && onlineAddress.isEmpty), openSettings: { showSettings = true })
             }
         }
-        .tint(Color.primary)  // white or black selected tab, like Apple Music; the lists set their own tint
+        .tint(model.lightPages.isEmpty ? Color.primary : .black)  // white or black selected tab, like Apple Music; the lists set their own tint
         .tabBarMinimizeBehavior(.onScrollDown)
         .environment(\.openPage, OpenPage { openMusicPage($0) })
         .modifier(PlayerAccessory(model: model) { openPlayer(.artwork) })
@@ -179,7 +179,11 @@ struct ContentView: View {
                           : .album(title: name, artist: "Sample Artist", id: "MPREstub", song: nil, duration: nil))
         }
         #if DEBUG
-        if defaults.bool(forKey: "previewEqualizer") { previewEqualizer = true }
+        if defaults.bool(forKey: "previewEqualizer") {
+            Equalizer.shared.isOn = true
+            Equalizer.shared.gains = Equalizer.Preset.rock.gains
+            previewEqualizer = true
+        }
         let clock = defaults.double(forKey: "previewClock")
         if clock > 0 { Task { await model.player.logClock(at: clock) } }
         #endif

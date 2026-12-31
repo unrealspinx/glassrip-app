@@ -165,9 +165,9 @@ let nested = LRCParser.display(LRCParser.parse("""
 [00:10.00]And the next (two))
 [00:12.00]Leave it there, (now). Good
 """))
-check(nested.map(\.text) == ["I know the way you go", "Again", "Take an hour, yeah", "One line one", "And the next", "Leave it there. Good"],
+check(nested.map(\.text) == ["I know the way you go", "Again", "Take an hour, yeah", "One line", "And the next", "Leave it there. Good"],
       "nested brackets: \(nested.map(\.text))")
-check(nested.map(\.backgroundText) == ["Go", "", "I said wait, ha", "", "Two", "Now"], "nested adlibs: \(nested.map(\.backgroundText))")
+check(nested.map(\.backgroundText) == ["Go", "", "I said wait, ha", "One", "Two", "Now"], "nested adlibs: \(nested.map(\.backgroundText))")
 check(nested.map(\.otherVoice) == [true, true, false, true, true, false], "nested voices: \(nested.map(\.otherVoice))")
 check(nested[0].words.map(\.text) == ["I ", "know ", "the ", "way ", "you ", "go "] && nested[0].background.map(\.text) == ["Go"]
       && close(nested[0].background[0].start, 2.4), "a nested adlib keeps its time: \(nested[0])")
