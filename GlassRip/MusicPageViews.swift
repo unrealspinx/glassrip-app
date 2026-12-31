@@ -220,6 +220,8 @@ struct ArtistView: View {
                         if let queued = song.queued { model.enqueue(queued, next: true) }
                     } addToQueue: {
                         if let queued = song.queued { model.enqueue(queued, next: false) }
+                    } playCopy: { copy in
+                        playSongs(songs, from: song, as: copy, model: model)
                     }
                 }
             }
@@ -390,7 +392,7 @@ struct AlbumView: View {
                 }
                 .padding(.bottom, 30)
                 .foregroundStyle(.ink)
-                .background(alignment: .top) { MeltingArt(still: still, video: motion, fall: 0.95) }
+                .background(alignment: .top) { MeltingArt(still: still, video: motion, fall: 0.95, drop: MeltingArt.statusBar) }
             }
             #if DEBUG
             .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
@@ -445,6 +447,7 @@ struct AlbumView: View {
     private func header(_ shown: [PageSong]) -> some View {
         VStack(spacing: 0) {
             Color.clear.aspectRatio(motion == nil ? 1 : 0.75, contentMode: .fit)  // the art lies behind the page
+                .padding(.top, motion == nil ? MeltingArt.statusBar : 0)
             VStack(spacing: 2) {
                 titleText
                     .font(.title2.bold())
@@ -588,6 +591,8 @@ struct AlbumView: View {
                     if let queued = song.queued { model.enqueue(queued, next: true) }
                 } addToQueue: {
                     if let queued = song.queued { model.enqueue(queued, next: false) }
+                } playCopy: { copy in
+                    playSongs(shown, from: song, as: copy, model: model)
                 }
                 Divider().overlay(.ink.opacity(0.25)).padding(.leading, 56)
             }

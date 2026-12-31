@@ -17,7 +17,7 @@ DATA="$(xcrun simctl get_app_container "$DEVICE" "$BUNDLE" data)"
 python3 ci/fixtures.py "$DATA/Documents"
 COVERS="$(mktemp -d)"
 (cd ci && python3 -c 'import sys, pathlib, fixtures; fixtures.covers(pathlib.Path(sys.argv[1]))' "$COVERS")
-python3 ci/stub.py "$PORT" "$COVERS" &
+python3 ci/stub.py "$PORT" "$COVERS" "$DATA/Documents/Sample Artist - Color Field.m4a" &
 STUB=$!
 trap 'kill $STUB 2>/dev/null || true' EXIT
 sleep 20  # let first-boot notifications pass
@@ -31,6 +31,7 @@ song() { echo "Sample Artist - $1.m4a"; }
 shot 01-cover-colors -previewPlayName "$(song "Color Field")" -previewPlayer artwork
 shot 02-cover-white -previewPlayName "$(song "White Room")" -previewPlayer artwork
 shot 03-cover-dark -previewPlayName "$(song "Night Shift")" -previewPlayer artwork
+shot 03b-cover-photo -previewPlayName "$(song "Harbor Lights")" -previewPlayer artwork
 shot 04-canvas -previewPlayName "$(song "Moving Tide")" -previewPlayer artwork
 shot 05-lyrics -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewControls shown
 shot 06-lyrics-white -previewPlayName "$(song "White Room")" -previewPlayer lyrics -previewControls shown
@@ -42,6 +43,9 @@ shot 10b-album-colors-end -previewPage "Color Field" -previewScrollEnd YES
 shot 11-album-white -previewPage "White Room"
 shot 12-album-dark -previewPage "Night Shift"
 shot 12b-album-pulled -previewPage "Color Field" -previewPulled YES
+shot 12d-album-photo -previewPage "Harbor Lights"
+shot 12e-album-photo-pulled -previewPage "Harbor Lights" -previewPulled YES
+shot 12f-album-white-pulled -previewPage "White Room" -previewPulled YES
 shot 12c-lyrics-dark -previewPlayName "$(song "Night Shift")" -previewPlayer lyrics -previewControls shown
 shot 13b-sources -previewSources YES
 shot 13-settings -previewSettings YES
@@ -52,10 +56,22 @@ shot 16-library -previewTab library
 rm -f "$LOG"
 launch -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewClock 0.8; sleep 14; snap 17-lyrics-slowed
 cp "$LOG" "$OUT/clock.log" 2> /dev/null || true
+# A streamed song at 0.8x keeps its cover and synced lyrics, also after iOS has cleared their files.
+rm -f "$LOG"
+launch -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer lyrics -previewClock 0.8; sleep 20; snap 17b-stream-slowed
+STREAMED=$(find "$DATA" -name "*.lrc" -path "*yt-stub0000003*" | head -1)
+echo "streamed: lyrics at ${STREAMED#"$DATA"/}"
+[ -n "$STREAMED" ] && ls "$(dirname "$STREAMED")" && find "$(dirname "$STREAMED")" \( -name "*.lrc" -o -name "*.jpg" \) -delete
+xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null; sleep 3
+xcrun simctl launch "$DEVICE" "$BUNDLE" > /dev/null; sleep 6; snap 17c-stream-slowed-restored
+[ -n "$STREAMED" ] && echo "streamed: after clearing: $(ls "$(dirname "$STREAMED")" | tr '\n' ' ')"
+cp "$LOG" "$OUT/stream.log" 2> /dev/null || true
+shot 17d-stream-cover -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewClock 0.8
+shot 17e-audio-quality -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewAudioQuality YES
 launch -previewVolume 0.4 -previewPlayName "$(song "Color Field")" -previewPlayer artwork; sleep 7; snap 18-volume
 cp "$LOG" "$OUT/volume.log" 2> /dev/null || true
 xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
 shot 19-large-text-player -previewPlayName "$(song "White Room")" -previewPlayer artwork
 shot 19b-large-text-equalizer -previewEqualizer YES
-grep -h "clock:\|volume:" "$OUT"/*.log || true
+grep -h "clock:\|volume:\|app model\|details of" "$OUT"/*.log || true
 ls "$OUT"

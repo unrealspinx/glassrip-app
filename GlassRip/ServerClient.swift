@@ -284,16 +284,20 @@ struct ServerClient {
 
     /// Asks the computer to prepare a link. Returns at once with its stage; ready when already cached.
     /// `prefetch` marks the next song in the queue, which the computer prepares without delaying a tap.
-    func resolve(_ link: String, prefetch: Bool = false) async throws -> PreparedTrack {
+    /// `patient` is for a copy asked for by name, which the computer then waits longer for.
+    func resolve(_ link: String, prefetch: Bool = false, patient: Bool = false) async throws -> PreparedTrack {
         var post = request("resolve", timeout: 20)
         post.httpMethod = "POST"
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
         if await OpusSupport.playable { body["audio"] = StreamFormat.chosen.rawValue }  // AAC when the iPhone can't play Opus
-        if AudioQuality.wantsAtmos { body["atmos"] = true }  // the music folder's Dolby Atmos file, if one matches
-        if LosslessPolicy.isChosen(TrackID.key(for: link)), LosslessPolicy.allowedNow {
-            body["lossless"] = true  // the music folder's file, if one matches, or a source's
+        let copy = LosslessPolicy.copy(for: TrackID.key(for: link))
+        if copy == .atmos || (copy == nil && AudioQuality.wantsAtmos) { body["atmos"] = true }
+        if copy != nil, LosslessPolicy.allowedNow {
+            // The music folder's file, if one matches, or a source's. For Dolby Atmos too: sources are only asked with it.
+            body["lossless"] = true
+            if patient { body["wait"] = true }
             if let codec = LosslessPolicy.codec { body["losslessCodec"] = codec }  // servers that send one format ignore it
         }
         post.httpBody = try JSONSerialization.data(withJSONObject: body)

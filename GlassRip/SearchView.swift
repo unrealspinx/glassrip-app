@@ -276,6 +276,9 @@ struct SearchTab: View {
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.result(result), next: false) }
         GoToButtons(album: MusicPage.albumPage(of: result), artists: MusicPage.artistPages(of: result)) { openPage($0) }
         Button("Copy Link", systemImage: "link") { UIPasteboard.general.string = result.url }
+        if model.savedTrack(for: result)?.isSaved != true, TrackID.key(for: result.url) == result.key {
+            CopyButtons { copy in if model.ask(for: copy, of: result) { play(result) } }
+        }
     }
 
     /// The same search on YouTube, offered when JioSaavn alone was asked and had nothing.

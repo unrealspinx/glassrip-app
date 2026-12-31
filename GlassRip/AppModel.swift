@@ -93,10 +93,12 @@ final class AppModel {
     @ObservationIgnored private var prefetches: [String: Prefetch] = [:]
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
 
-    /// The song whose other copy is being fetched after the Lossless switch, and why that didn't work.
-    private(set) var losslessSwitching: String?
-    var losslessNotice: Notice?
-    private var losslessTask: Task<Void, Never>?
+    /// The song whose other copy is being fetched after the Lossless or Dolby Atmos switch, and why that didn't work.
+    private(set) var copySwitching: String?
+    var copyNotice: Notice?
+    @ObservationIgnored private var copyTask: Task<Void, Never>?
+    /// Songs being played with one of the buttons in their row.
+    @ObservationIgnored private var askedCopies: Set<String> = []
 
     /// A finished stream that wasn't downloaded. Its transfer keeps serving the player from `part`.
     struct Streamed {
@@ -113,8 +115,13 @@ final class AppModel {
         var done: URL?
     }
 
-    init() {
+    /// One for the whole app. SwiftUI may make a view's struct again at any time, and a second model would empty the
+    /// folder the song playing keeps its cover and lyrics in.
+    static let shared = AppModel()
+
+    private init() {
         player = Player()
+        Diagnostics.log("app model made")  // once for each launch
         Library.clearIncomplete()  // leftovers of transfers cut short by quitting the app
         player.streamProvider = { [weak self] track in
             guard let self, let key = track.key else { return nil }
@@ -169,6 +176,22 @@ final class AppModel {
     func savingItem(forKey key: String?) -> SavingItem? {
         guard let key else { return nil }
         return saving.first { $0.track.key == key } ?? streamed[key]?.item
+    }
+
+    /// A streamed song's cover and lyrics are files that iOS may clear away. Any that are gone are written again.
+    func restoreDetails(of track: Track) {
+        guard !track.isSaved, let key = track.key, let item = savingItem(forKey: key),
+              (try? Library.incompleteFolder(for: key)) != nil else { return }
+        var restored = false
+        if let cover = item.track.artworkURL, !Library.exists(cover), let data = item.artwork?.data {
+            restored = (try? data.write(to: cover, options: .atomic)) != nil || restored
+        }
+        if let lyrics = item.track.lrcURL, !Library.exists(lyrics), let text = item.syncedLyrics {
+            restored = (try? Data(text.utf8).write(to: lyrics, options: .atomic)) != nil || restored
+        }
+        guard restored else { return }
+        ArtworkChanges.shared.count += 1
+        Diagnostics.log("details of \(key): written again, their files were gone")
     }
 
     /// Whether Download was chosen for this song and it is still arriving.
@@ -388,7 +411,8 @@ final class AppModel {
     private func prepare(_ original: PlayRequest, link: String) async {
         let started = Date()
         do {
-            let reached = try await reach { try await $0.resolve(link) }
+            let asked = TrackID.key(for: link).map(askedCopies.contains) ?? false
+            let reached = try await reach { try await $0.resolve(link, patient: asked) }
             let client = reached.client
             var state = reached.answer
             guard isActive(original) else { return }
@@ -422,6 +446,7 @@ final class AppModel {
             let track = try beginStream(state, client: client, cover: original.artworkPath)
             guard isActive(original) else { return }  // the transfer goes on and still saves the track
             request = nil
+            checkCopy(state, title: track.title)
             begin(track, continuing: original.continuing, replacing: original.replacing)
             prefetchNext()
         } catch {
@@ -655,36 +680,77 @@ final class AppModel {
         }
     }
 
-    // MARK: Lossless for one song
+    // MARK: Lossless or Dolby Atmos for one song
 
-    /// The Lossless switch in the player's menu needs the computer, and the link the song came from. A saved
+    /// The switches in the player's menu need the computer, and the link the song came from. A saved
     /// song plays the file on this iPhone.
-    func canChooseLossless(_ track: Track) -> Bool {
+    func canChooseCopy(_ track: Track) -> Bool {
         !track.isSaved && client != nil && TrackID.key(for: track.info.sourceURL) == track.key && track.key != nil
     }
 
-    /// Sets the song playing to Lossless, or back to Opus. The copy playing goes on until the computer has the
-    /// other one ready, which then takes over at the same moment with the queue as it was.
-    func setLossless(_ on: Bool, for track: Track) {
-        guard canChooseLossless(track), let key = track.key, let link = track.info.sourceURL else { return }
-        losslessTask?.cancel()
-        losslessSwitching = nil
-        if on, !LosslessPolicy.allowedNow {
-            losslessNotice = Notice(kind: .error, message: "Lossless isn't allowed on the network this iPhone is on. Change it in Audio Quality Settings.")
-            return
-        }
-        LosslessPolicy.choose(on, for: key)
-        losslessSwitching = key
-        losslessTask = Task { await switchCopy(of: key, link: link, lossless: on) }
+    /// Sets the song playing to Lossless or Dolby Atmos, or back to its ordinary copy with nil. The copy playing goes
+    /// on until the computer has the other one ready, which then takes over at the same moment with the queue as it was.
+    func setCopy(_ copy: LosslessPolicy.Copy?, for track: Track) {
+        guard canChooseCopy(track), let key = track.key, let link = track.info.sourceURL else { return }
+        copyTask?.cancel()
+        copySwitching = nil
+        guard allows(copy) else { return }
+        LosslessPolicy.choose(copy, for: key)
+        copySwitching = key
+        copyTask = Task { await switchCopy(of: key, link: link, to: copy) }
     }
 
-    private func switchCopy(of key: String, link: String, lossless: Bool) async {
-        defer { if !Task.isCancelled { losslessSwitching = nil } }
+    /// The Lossless and Dolby Atmos buttons in a song's row: remembers the choice and lets go of another copy that is
+    /// already here, so the song can be played as usual. False if there is nothing left to play: the song playing
+    /// changes in place, or the network doesn't allow it.
+    func ask(for copy: LosslessPolicy.Copy, of result: SearchResult) -> Bool {
+        let key = result.key
+        guard allows(copy) else { return false }
+        if let playing = player.current, playing.key == key, canChooseCopy(playing) {
+            if !copy.matches(playing.info.audioQuality) { setCopy(copy, for: playing) }
+            if !player.isPlaying { player.togglePlayPause() }
+            return false
+        }
+        LosslessPolicy.choose(copy, for: key)
+        askedCopies.insert(key)
+        let here = savingItem(forKey: key) ?? prefetches[key]?.item
+        if let here, !copy.matches(here.track.info.audioQuality) {
+            downloads.removeValue(forKey: key)?.cancel()
+            prefetches.removeValue(forKey: key)?.download.cancel()
+            saving.removeAll { $0.track.key == key }
+            streamed[key] = nil
+            Library.removeIncomplete(key)
+            reload()
+        }
+        return true
+    }
+
+    /// Dolby Atmos may come from the computer's music folder, which any network may use.
+    private func allows(_ copy: LosslessPolicy.Copy?) -> Bool {
+        guard copy == .lossless, !LosslessPolicy.allowedNow else { return true }
+        copyNotice = Notice(kind: .error, message: "Lossless isn't allowed on the network this iPhone is on. Change it in Audio Quality Settings.")
+        return false
+    }
+
+    /// Says so when the copy asked for with a button wasn't found, and doesn't ask for it again next time.
+    private func checkCopy(_ state: PreparedTrack, title: String) {
+        guard askedCopies.remove(state.key) != nil, let copy = LosslessPolicy.copy(for: state.key),
+              !copy.matches(state.audioQuality) else { return }
+        LosslessPolicy.choose(nil, for: state.key)
+        copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(title)”. It plays in \(Self.shortName(state.audioQuality)).")
+    }
+
+    private static func shortName(_ quality: AudioQuality?) -> String {
+        quality?.shownBadge ?? AudioQuality.name(quality?.codec) ?? "Opus"
+    }
+
+    private func switchCopy(of key: String, link: String, to copy: LosslessPolicy.Copy?) async {
+        defer { if !Task.isCancelled { copySwitching = nil } }
         do {
             // The copy playing arrives completely first, so asking for the other one can't cut it short.
             while downloads[key] != nil { try await Task.sleep(for: .milliseconds(300)) }
             guard player.current?.key == key else { return }
-            let reached = try await reach { try await $0.resolve(link) }
+            let reached = try await reach { try await $0.resolve(link, patient: copy != nil) }
             var state = reached.answer
             while state.stage != "ready" {
                 if state.stage == "failed" {
@@ -694,22 +760,28 @@ final class AppModel {
             }
             try Task.checkCancellation()
             guard state.key == key, let playing = player.current, playing.key == key, !playing.isSaved, downloads[key] == nil else { return }
-            let found = state.audioQuality?.losslessBadge != nil
-            if lossless, !found {
-                LosslessPolicy.choose(false, for: key)
-                losslessNotice = Notice(kind: .error, message: "Your computer found no lossless copy of “\(playing.title)”. It keeps playing in \(playing.info.audioQuality?.label ?? "Opus").")
+            if let copy, !copy.matches(state.audioQuality) {
+                LosslessPolicy.choose(nil, for: key)
+                copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(playing.title)”. It keeps playing in \(Self.shortName(playing.info.audioQuality)).")
                 return
             }
-            guard found != (playing.info.audioQuality?.losslessBadge != nil) else { return }
+            guard state.audioQuality?.shownBadge != playing.info.audioQuality?.shownBadge else { return }
+            let before = savingItem(forKey: key)
             streamed[key] = nil
             Library.removeIncomplete(key)
-            let track = try beginStream(state, client: reached.client)
+            var track = try beginStream(state, client: reached.client)
+            // It is the same song: a cover or lyrics that didn't come with this copy stay as they were.
+            let cover = track.artworkURL == nil ? before?.artwork : nil, lyrics = track.lrcURL == nil ? before?.syncedLyrics : nil
+            if cover != nil || lyrics != nil {
+                try? applyDetails(track.info, synced: lyrics, artwork: cover, to: track, key: key)
+                track = savingItem(forKey: key)?.track ?? track
+            }
             player.swap(to: track)
-            Diagnostics.log("lossless \(key): now \(state.audioQuality?.label ?? "another copy")")
+            Diagnostics.log("copy \(key): now \(state.audioQuality?.label ?? "another copy")")
         } catch {
             guard !Task.isCancelled else { return }
-            if lossless { LosslessPolicy.choose(false, for: key) }
-            losslessNotice = ServerClient.describe(error)
+            if copy != nil { LosslessPolicy.choose(nil, for: key) }
+            copyNotice = ServerClient.describe(error)
         }
     }
 

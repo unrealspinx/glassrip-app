@@ -46,11 +46,15 @@ struct NowPlayingView: View {
                 .environment(\.colorScheme, isLight ? .light : .dark)
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
-                    AudioQualitySettingsView(codecs: model.losslessCodecs)
+                    AudioQualitySettingsView(codecs: model.losslessCodecs, quality: player.shownQuality)
                         .preferredColorScheme(.dark)
                 }
                 .onChange(of: track.id) { qualityCard = nil }
+                #if DEBUG
+                .onAppear { showQualitySettings = UserDefaults.standard.bool(forKey: "previewAudioQuality") }
+                #endif
                 .task(id: [track.id, track.motionURL?.path ?? "", "\(canvasChanges)"]) { await findMotion(for: track) }
+                .onChange(of: "\(track.id) \(shown)", initial: true) { model.restoreDetails(of: track) }
                 .task(id: track.artworkURL) { await loadCover(track.artworkURL) }
                 .offset(y: dragOffset)
                 .presentationBackground(.clear)
@@ -66,12 +70,7 @@ struct NowPlayingView: View {
                 } message: {
                     Text("This removes the audio file and its saved artwork, metadata and lyrics from this iPhone.")
                 }
-                .alert("Lossless", isPresented: Binding(get: { model.losslessNotice != nil },
-                                                        set: { if !$0 { model.losslessNotice = nil } })) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text([model.losslessNotice?.message, model.losslessNotice?.detail].compactMap { $0 }.joined(separator: "\n\n"))
-                }
+                .modifier(CopyAlert(model: model))
                 .alert("Couldn't Update Details", isPresented: Binding(get: { updateError != nil },
                                                                        set: { if !$0 { updateError = nil } })) {
                     Button("OK", role: .cancel) {}
@@ -90,7 +89,8 @@ struct NowPlayingView: View {
             ArtworkBackdrop(url: track.artworkURL, light: isLight)
             if fillsTop, shown == .artwork, backgroundMotion == nil {
                 // The cover goes from edge to edge, and its bottom colours flow down the whole player.
-                MeltingArt(still: coverStill).transition(.opacity)
+                MeltingArt(still: coverStill, drop: MeltingArt.statusBar, room: 408)  // the title and controls
+                    .transition(.opacity)
             }
             if let backgroundMotion {
                 // Animated artwork fills the whole screen, behind every panel. The same video stays in place when the
@@ -308,6 +308,14 @@ struct NowPlayingView: View {
         qualityCard = nil
     }
 
+    private func copyToggle(_ copy: LosslessPolicy.Copy, _ name: String, _ icon: Image, _ track: Track) -> some View {
+        let isOn = LosslessPolicy.copy(for: track.key) == copy
+        return Toggle(isOn: Binding(get: { isOn }, set: { model.setCopy($0 ? copy : nil, for: track) })) {
+            Label { Text(name) } icon: { icon }
+            if isOn, model.copySwitching == track.key { Text("Switching…") }
+        }
+    }
+
     private func moreMenu(_ track: Track) -> some View {
         Menu {
             Section {
@@ -322,12 +330,9 @@ struct NowPlayingView: View {
                     Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
                 }
                 GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
-                if model.canChooseLossless(track) {
-                    Toggle(isOn: Binding(get: { LosslessPolicy.isChosen(track.key) },
-                                         set: { model.setLossless($0, for: track) })) {
-                        Label { Text("Lossless") } icon: { LosslessIcon.menu }
-                        if model.losslessSwitching == track.key { Text("Switching…") }
-                    }
+                if model.canChooseCopy(track) {
+                    copyToggle(.lossless, "Lossless", LosslessIcon.menu, track)
+                    copyToggle(.atmos, "Dolby Atmos", LosslessIcon.atmos, track)
                 }
                 Button { showSpeed = true } label: {
                     Label("Playback Speed", systemImage: "gauge.with.dots.needle.50percent")
@@ -451,12 +456,16 @@ struct NowPlayingView: View {
         guard let url else { return coverStill = nil }
         let image = await Task.detached(priority: .userInitiated) { ArtworkView.read(url, pixels: 1300) }.value
         guard !Task.isCancelled else { return }
-        coverStill = image.map { MeltingStill($0) }
-        guard let image, let track = player.current, track.artworkURL == url, track.info.explicit == true, let album = track.album,
+        guard let image else { return coverStill = nil }
+        let still = await MeltingStill.make(image)
+        guard !Task.isCancelled else { return }
+        coverStill = still
+        guard let track = player.current, track.artworkURL == url, track.info.explicit == true, let album = track.album,
               let artist = track.info.albumArtist ?? track.info.artists?.first ?? track.artist,
               let clean = await CleanCover.find(like: image, album: album, artist: artist, client: model.client),
               !Task.isCancelled else { return }
-        coverStill = MeltingStill(image, clean: clean)
+        let better = await MeltingStill.make(image, clean: clean)
+        if !Task.isCancelled { coverStill = better }
     }
 
     /// The clip can arrive shortly after a streamed song is saved, so keep looking for a few minutes.

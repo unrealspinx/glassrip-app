@@ -39,7 +39,17 @@ def dark(x, y):
     return (170, 175, 180) if (x - .45) ** 2 + (y - .4) ** 2 < .04 else (12, 11, 13)
 
 
-COVERS = {"stripes": stripes, "white": white, "dark": dark}
+def photo(x, y):
+    """Like a photograph: an evening sky over water, uneven and grainy down to the edge, with small lettering at the top."""
+    if .05 < y < .09 and .3 < x < .7 and int(x * 50) % 2:
+        return 245, 240, 230
+    grain = (math.sin(x * 9187.1 + y * 5273.7) * 43758.5) % 1 * 22 - 11
+    wave = 14 * math.sin(x * 11 + y * 37) * (y > .6)
+    red, green, blue = (225 - 120 * y, 140 - 70 * y, 120 - 10 * y) if y < .6 else (70 - 40 * (y - .6) + 90 * (abs(x - .3) < .09), 80, 105)
+    return tuple(max(0, min(255, int(c + grain + wave))) for c in (red, green, blue))
+
+
+COVERS = {"stripes": stripes, "white": white, "dark": dark, "photo": photo}
 
 
 def logo(path):
@@ -102,7 +112,7 @@ def main():
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
         w.writeframes(second * 120)
     made = covers(tmp)
-    for title, cover, clip in (("Night Shift", "dark", False), ("White Room", "white", False),
+    for title, cover, clip in (("Harbor Lights", "photo", False), ("Night Shift", "dark", False), ("White Room", "white", False),
                                ("Moving Tide", "stripes", True), ("Color Field", "stripes", False)):
         audio = docs / f"Sample Artist - {title}.m4a"
         subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(wav), str(audio)], check=True)

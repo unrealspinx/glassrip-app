@@ -36,6 +36,9 @@ struct AudioQuality: Codable, Hashable {
     var spokenLabel: String?
     /// Dolby Atmos, which only the computer can tell from ordinary surround. Not lossless.
     var atmos: Bool?
+    /// Where the computer got a lossless or Dolby Atmos copy, by the name the user gave it, and how many seconds that took.
+    var origin: String?
+    var originSeconds: Double?
 
     /// The Dolby Atmos switch in Audio Quality, on unless turned off.
     static let atmosKey = "dolbyAtmos"

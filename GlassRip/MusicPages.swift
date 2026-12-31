@@ -235,6 +235,12 @@ func playSongs(_ songs: [PageSong], from song: PageSong, model: AppModel) {
     }
 }
 
+/// Plays `song` from the list in its lossless or Dolby Atmos copy.
+@MainActor
+func playSongs(_ songs: [PageSong], from song: PageSong, as copy: LosslessPolicy.Copy, model: AppModel) {
+    if let result = song.result, model.ask(for: copy, of: result) { playSongs(songs, from: song, model: model) }
+}
+
 // MARK: - Images
 
 /// Images for pages, loaded through the computer (or from Wikimedia for signatures) and kept for the session.
@@ -540,6 +546,8 @@ struct PageSongRow: View {
     let tap: () -> Void
     let playNext: () -> Void
     let addToQueue: () -> Void
+    /// Plays the song in its lossless or Dolby Atmos copy. Nil without a computer to ask.
+    var playCopy: ((LosslessPolicy.Copy) -> Void)?
     @Environment(\.openPage) private var openPage
 
     private var playable: Bool { song.queued != nil }
@@ -617,6 +625,7 @@ struct PageSongRow: View {
             if let saved = song.saved {
                 ShareLink(item: saved.audioURL)
             }
+            if let playCopy, song.result != nil, song.saved?.isSaved != true { CopyButtons(play: playCopy) }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))

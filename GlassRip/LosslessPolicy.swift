@@ -11,16 +11,32 @@ enum LosslessPolicy {
     static let automatic = "automatic"
     private static let songsKey = "losslessSongs"
 
-    /// Whether this song was set to Lossless in its ··· menu. Remembered for each song.
-    static func isChosen(_ key: String?) -> Bool {
-        guard let key else { return false }
-        return UserDefaults.standard.stringArray(forKey: songsKey)?.contains(key) == true
+    private static let atmosSongsKey = "atmosSongs"
+
+    /// A copy of a song other than its ordinary one.
+    enum Copy {
+        case lossless, atmos
+
+        var name: String { self == .lossless ? "lossless" : "Dolby Atmos" }
+
+        func matches(_ quality: AudioQuality?) -> Bool {
+            self == .atmos ? quality?.atmos == true : quality?.losslessBadge != nil && quality?.atmos != true
+        }
     }
 
-    static func choose(_ on: Bool, for key: String) {
-        var songs = (UserDefaults.standard.stringArray(forKey: songsKey) ?? []).filter { $0 != key }
-        if on { songs.append(key) }
-        UserDefaults.standard.set(songs, forKey: songsKey)
+    /// The copy chosen for this song in its ··· menu. Remembered for each song.
+    static func copy(for key: String?) -> Copy? {
+        guard let key else { return nil }
+        if UserDefaults.standard.stringArray(forKey: atmosSongsKey)?.contains(key) == true { return .atmos }
+        return UserDefaults.standard.stringArray(forKey: songsKey)?.contains(key) == true ? .lossless : nil
+    }
+
+    static func choose(_ copy: Copy?, for key: String) {
+        for (list, kind) in [(songsKey, Copy.lossless), (atmosSongsKey, Copy.atmos)] {
+            var songs = (UserDefaults.standard.stringArray(forKey: list) ?? []).filter { $0 != key }
+            if copy == kind { songs.append(key) }
+            UserDefaults.standard.set(songs, forKey: list)
+        }
     }
 
     static var codec: String? {

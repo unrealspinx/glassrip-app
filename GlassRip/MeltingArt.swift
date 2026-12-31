@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 /// The colours along an edge of a cover, running straight on past it as stripes.
 enum ArtFlow {
@@ -53,8 +54,9 @@ enum ArtFlow {
         })
     }
 
-    /// Where nearly the whole edge has one colour, the rest takes it too: a parental advisory label in the corner,
-    /// or a bit of lettering, would otherwise run down the screen as a dark stripe.
+    /// A parental advisory label, or a bit of lettering, would run down the screen as a dark stripe. Where nearly the
+    /// whole edge has one colour, a short stretch of another one inside it takes that colour too. A stretch that
+    /// reaches the side of the cover is part of the picture and stays.
     private static func evened(_ edge: [SIMD3<Float>]) -> [SIMD3<Float>] {
         func middle(_ part: (SIMD3<Float>) -> Float) -> Float { edge.map(part).sorted()[edge.count / 2] }
         let common = SIMD3<Float>(middle { $0.x }, middle { $0.y }, middle { $0.z })
@@ -63,33 +65,140 @@ enum ArtFlow {
             return max(abs(away.x), abs(away.y), abs(away.z)) <= 28
         }
         guard fits.filter({ $0 }).count * 4 >= edge.count * 3 else { return edge }
-        return edge.indices.map { column in  // and the columns beside it, which have a little of it
-            let near = max(0, column - 2)...min(edge.count - 1, column + 2)
-            return fits[near].allSatisfy { $0 } ? edge[column] : common
+        var even = edge, start = 0
+        while start < edge.count {
+            guard !fits[start] else { start += 1; continue }
+            var end = start
+            while end < edge.count, !fits[end] { end += 1 }
+            if start > 0, end < edge.count, end - start <= edge.count / 5 {
+                for column in max(0, start - 2)..<min(edge.count, end + 2) { even[column] = common }
+            }
+            start = end
         }
+        return even
     }
 
     static func light(_ color: SIMD3<Float>) -> Float {
         (0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z) / 255
     }
 
-    /// How soft the stripes are at the end, in columns: more of it turned a cover of many colours into plain brown.
-    private static let softest: Float = 7
+    /// How soft the stripes are at the start and at the end, in columns: more of it turned a cover of many colours
+    /// into plain brown.
+    private static let softness: ClosedRange<Float> = 1.1...7
 
-    /// Stripes as sharp as the cover where they start, softer the further down they get.
-    static func image(from edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
-        picture((0..<rows).map { softened(edge, by: softest * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
+    private static func softness(_ row: Int, of rows: Int) -> Float {
+        let way = pow(Float(row) / Float(max(rows - 1, 1)), 1.6)
+        return softness.lowerBound + (softness.upperBound - softness.lowerBound) * way
     }
 
-    /// The same above the cover: sharp at the bottom, where it starts, and softer going up.
+    /// Stripes that get softer the further down they go. `melt` lies over their start.
+    static func image(from edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
+        picture((0..<rows).map { softened(edge, by: softness($0, of: rows)) })
+    }
+
+    /// The same above the cover, softer going up.
     static func above(_ edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
-        picture((0..<rows).reversed().map { softened(edge, by: softest * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
+        picture((0..<rows).reversed().map { softened(edge, by: softness($0, of: rows)) })
     }
 
     /// Only the last row of `image`: what the flow has become at its end.
     static func end(of edge: [SIMD3<Float>]) -> CGImage? {
-        let last = softened(edge, by: softest)
+        let last = softened(edge, by: softness.upperBound)
         return picture([last, last])
+    }
+
+    // MARK: The melt
+
+    /// How far the melt reaches past the cover, in widths.
+    static let reach: CGFloat = 0.14
+    /// How much of the cover it repeats, in widths. Little enough to leave out a label or lettering near the edge.
+    private static let depth: Float = 0.014
+
+    /// The cover's last rows, mirrored past its edge so that no line shows where it ends: as sharp as the cover there,
+    /// quickly softer, and gone after `reach`, where only the stripes are left.
+    static func melt(_ image: CGImage, top: Bool = false) -> CGImage? {
+        let width = image.width
+        let deep = min(image.height, Int(Float(width) * depth) + 3)
+        guard width >= 32, let strip = image.cropping(to: CGRect(x: 0, y: top ? 0 : image.height - deep, width: width, height: deep)) else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * deep * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: deep, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: width, height: deep))
+            return true
+        }
+        guard drawn else { return nil }
+        return pixels.withUnsafeBufferPointer { source in
+            melt(source.baseAddress!, width: width, deep: deep, stride: width * 4, top: top, blueFirst: false)
+        }
+    }
+
+    /// The bottom of a video frame (BGRA).
+    static func melt(_ frame: CVPixelBuffer) -> CGImage? {
+        CVPixelBufferLockBaseAddress(frame, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(frame) else { return nil }
+        let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), stride = CVPixelBufferGetBytesPerRow(frame)
+        let deep = Int(Float(width) * depth) + 3
+        guard width >= 32, height > deep else { return nil }
+        let bytes = base.assumingMemoryBound(to: UInt8.self) + (height - deep) * stride
+        return melt(UnsafePointer(bytes), width: width, deep: deep, stride: stride, top: false, blueFirst: true)
+    }
+
+    /// `source`: the `deep` rows of the cover along its edge, from the top.
+    private static func melt(_ source: UnsafePointer<UInt8>, width: Int, deep: Int, stride: Int, top: Bool, blueFirst: Bool) -> CGImage? {
+        let rows = max(2, Int(CGFloat(width) * reach))
+        var pixels = [UInt8](repeating: 0, count: width * rows * 4)
+        var line = [SIMD3<Float>](repeating: .zero, count: width)
+        for row in 0..<rows {
+            let away = Float(row) / Float(width)
+            // Slower and slower into the cover, so what is mirrored is drawn out instead of looking like a reflection.
+            let into = min(depth * (1 - exp(-away / depth)) * Float(width), Float(deep - 2))
+            let whole = Int(into), part = into - Float(whole)
+            let first = top ? whole : deep - 1 - whole, second = top ? whole + 1 : deep - 2 - whole
+            for column in 0..<width {
+                let a = source + first * stride + column * 4, b = source + second * stride + column * 4
+                let near = SIMD3<Float>(Float(a[0]), Float(a[1]), Float(a[2]))
+                let far = SIMD3<Float>(Float(b[0]), Float(b[1]), Float(b[2]))
+                line[column] = near + (far - near) * part
+            }
+            let way = Float(row) / Float(rows)
+            blur(&line, by: 0.055 * Float(width) * pow(way, 1.1))
+            let alpha = 1 - way * way * (3 - 2 * way)
+            let start = (top ? rows - 1 - row : row) * width * 4
+            for column in 0..<width {
+                let color = line[column] * alpha, at = start + column * 4
+                pixels[at] = UInt8(min(max(blueFirst ? color.z : color.x, 0), 255))
+                pixels[at + 1] = UInt8(min(max(color.y, 0), 255))
+                pixels[at + 2] = UInt8(min(max(blueFirst ? color.x : color.z, 0), 255))
+                pixels[at + 3] = UInt8(alpha * 255)
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: width, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// Three running averages in a row are as good as a Gaussian blur, however wide it is.
+    private static func blur(_ line: inout [SIMD3<Float>], by sigma: Float) {
+        guard sigma >= 0.3 else { return }
+        let count = line.count
+        let radius = min((sqrt(4 * sigma * sigma + 1) - 1) / 2, Float(count - 2))
+        let whole = Int(radius), part = radius - Float(whole), size = 2 * radius + 1
+        func mirrored(_ index: Int) -> Int { index < 0 ? -index - 1 : index >= count ? 2 * count - 1 - index : index }
+        for _ in 0..<3 {
+            let from = line
+            var sum = SIMD3<Float>()
+            for index in -whole...whole { sum += from[mirrored(index)] }
+            for column in 0..<count {
+                let left = from[mirrored(column - whole - 1)], right = from[mirrored(column + whole + 1)]
+                line[column] = (sum + (left + right) * part) / size
+                sum += right - from[mirrored(column - whole)]
+            }
+        }
     }
 
     private static func softened(_ edge: [SIMD3<Float>], by sigma: Float) -> [SIMD3<Float>] {
@@ -140,12 +249,15 @@ enum ArtFlow {
     }
 }
 
-/// A picture for `MeltingArt`, with the flow below it, made once.
+/// A picture for `MeltingArt`, with what goes on past its edges, made once.
 struct MeltingStill: Equatable {
     let image: UIImage
+    /// The stripes below, and the melt between the cover and them.
     let flow: CGImage?
-    /// The top edge's colours, which go on above a page pulled down.
+    let melt: CGImage?
+    /// The same above it.
     let top: CGImage?
+    let topMelt: CGImage?
     /// The flow's colours where it ends, for the rest of a long page.
     let end: CGImage?
     /// A white cover, with a white bottom edge: the text over it is black.
@@ -153,13 +265,19 @@ struct MeltingStill: Equatable {
     /// How dark the flow has to be for white text. None over dark colours, which stay as they are.
     let shade: Double
 
-    /// `clean` is the same cover without a parental advisory label; only the flow comes from it.
-    init(_ image: UIImage, clean: UIImage? = nil) {
+    /// `clean` is the same cover without a parental advisory label; only the stripes come from it. `aspect` is the
+    /// shape it is shown in, as width by height: a wider or taller picture is cut to it.
+    init(_ image: UIImage, clean: UIImage? = nil, aspect: CGFloat = 1) {
         self.image = image
-        guard let picture = (clean ?? image).cgImage, let edge = ArtFlow.edge(of: picture) else {
-            (flow, top, end, isLight, shade) = (nil, nil, nil, false, 0.4)
+        let shown = image.cgImage.map { Self.cut($0, to: aspect) }
+        let plain = clean?.cgImage.map { Self.cut($0, to: aspect) }
+        guard let shown, let edge = ArtFlow.edge(of: plain ?? shown) else {
+            (flow, melt, top, topMelt, end, isLight, shade) = (nil, nil, nil, nil, nil, false, 0.4)
             return
         }
+        let picture = plain ?? shown
+        melt = ArtFlow.melt(shown)
+        topMelt = ArtFlow.melt(shown, top: true)
         top = ArtFlow.edge(of: picture, top: true).flatMap { ArtFlow.above($0) }
         flow = ArtFlow.image(from: edge)
         end = ArtFlow.end(of: edge)
@@ -169,13 +287,28 @@ struct MeltingStill: Equatable {
         shade = isLight ? 0 : max(0, 1 - 0.42 / max(Double(lights[lights.count * 3 / 4]), 0.01))
     }
 
+    /// The middle of a picture, in the shape it is shown in.
+    private static func cut(_ picture: CGImage, to aspect: CGFloat) -> CGImage {
+        let width = CGFloat(picture.width), height = CGFloat(picture.height)
+        let size = width > height * aspect ? CGSize(width: (height * aspect).rounded(), height: height)
+            : CGSize(width: width, height: (width / aspect).rounded())
+        guard abs(size.width - width) > 2 || abs(size.height - height) > 2 else { return picture }
+        let middle = CGRect(x: ((width - size.width) / 2).rounded(), y: ((height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        return picture.cropping(to: middle) ?? picture
+    }
+
+    /// Made away from the main thread: it takes a few hundredths of a second.
+    static func make(_ image: UIImage, clean: UIImage? = nil, aspect: CGFloat = 1) async -> MeltingStill {
+        await Task.detached(priority: .userInitiated) { MeltingStill(image, clean: clean, aspect: aspect) }.value
+    }
+
     /// The first frame of an animated cover.
     static func frame(of video: URL) async -> MeltingStill? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 600, height: 800)
         guard let frame = try? await generator.image(at: .zero) else { return nil }
-        return MeltingStill(UIImage(cgImage: frame.image))
+        return await make(UIImage(cgImage: frame.image), aspect: 0.75)
     }
 }
 
@@ -195,72 +328,89 @@ struct MeltingEnd: View {
     }
 }
 
-/// A cover from edge to edge whose bottom colours flow on down the screen. An animated cover's flow moves with it.
+/// A cover from edge to edge whose colours flow on past it, down the screen and up behind the status bar. An animated
+/// cover's flow moves with it.
 struct MeltingArt: View {
     let still: MeltingStill?
     var video: URL?
     /// How far the flow goes below the cover, in widths. Nil fills the whole view.
     var fall: CGFloat?
+    /// How far down a still cover starts. An animated one, made to fill a screen, always starts at the top.
+    var drop: CGFloat = 0
+    /// How much of the view has to stay free below the cover. A shorter phone's cover starts higher for it.
+    var room: CGFloat = 0
 
-    /// Where the flow starts, in heights of the cover: right at its end, so the cover is shown whole.
-    static let seam: CGFloat = 1
     /// How far the colours go above a page that is pulled down: more than it can be pulled.
     private static let rise: CGFloat = 1200
+
+    /// Just below the status bar and the Dynamic Island, so neither covers a part of a still cover.
+    @MainActor static var statusBar: CGFloat {
+        let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+        return scene?.keyWindow?.safeAreaInsets.top ?? 0
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let cover = width * (video == nil ? 1 : 4 / 3)
-            let height = fall.map { min(geometry.size.height, cover + width * $0) } ?? geometry.size.height
+            let start = video == nil ? min(drop, max(0, geometry.size.height - cover - room)) : 0
+            let seam = start + cover
+            let height = fall.map { min(geometry.size.height, seam + width * $0) } ?? geometry.size.height
             ZStack(alignment: .top) {
                 Color.paper
                 if let video {
                     if let end = still?.end { Image(decorative: end, scale: 1).resizable().interpolation(.high) }
-                    MotionArtworkView(url: video, isPlaying: true, flows: true, firstFlow: still?.flow)
+                    MotionArtworkView(url: video, isPlaying: true, flows: true, firstFlow: still?.flow, firstMelt: still?.melt)
                 } else if let still {
+                    if height > seam {
+                        layer(still.flow, width, height - seam + 1).offset(y: seam - 1)  // starts under the cover: no gap
+                        layer(still.melt, width, width * ArtFlow.reach).offset(y: seam)
+                    }
                     Image(uiImage: still.image)
                         .resizable()
                         .scaledToFill()
                         .frame(width: width, height: cover)
                         .clipped()
-                    if let flow = still.flow, height > cover * Self.seam {
-                        let length = height - cover * Self.seam
-                        Image(decorative: flow, scale: 1)
-                            .resizable()
-                            .interpolation(.high)
-                            .frame(width: width, height: length)
-                            .offset(y: cover * Self.seam)
-                    }
+                        .offset(y: start)
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 80))
                         .foregroundStyle(.ink.opacity(0.3))
                         .frame(width: width, height: cover)
+                        .offset(y: start)
                 }
-                if let shade = still?.shade, shade > 0 { darkening(shade, from: cover / max(height, 1), width / max(height, 1)) }
+                if let shade = still?.shade, shade > 0 { darkening(shade, from: seam / max(height, 1), width / max(height, 1)) }
             }
             .frame(width: width, height: height, alignment: .top)
             .clipped()
             .overlay(alignment: .top) {
-                if fall != nil, let top = still?.top {
-                    Image(decorative: top, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: width, height: Self.rise)
-                        .offset(y: -Self.rise)
+                if let still, start > 0 || fall != nil {
+                    ZStack(alignment: .bottom) {
+                        layer(still.top, width, Self.rise + start)
+                        layer(still.topMelt, width, width * ArtFlow.reach)
+                    }
+                    .offset(y: -Self.rise)
                 }
             }
         }
         .accessibilityHidden(true)
     }
 
-    /// One soft gradient below the cover, even from there on, so no band shows. The cover itself isn't darkened.
-    /// `end` is where the cover ends and `width` how wide it is, both in heights of the view.
+    @ViewBuilder
+    private func layer(_ picture: CGImage?, _ width: CGFloat, _ height: CGFloat) -> some View {
+        if let picture {
+            Image(decorative: picture, scale: 1).resizable().interpolation(.high).frame(width: width, height: height)
+        }
+    }
+
+    /// One soft gradient that ends just below the cover, where the title is, and is even from there on. It starts over
+    /// the last bit of the cover, so no band shows. `end` is where the cover ends and `width` how wide it is, both in
+    /// heights of the view.
     private func darkening(_ shade: Double, from end: CGFloat, _ width: CGFloat) -> some View {
         let steps: [Double] = [0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1]
         return LinearGradient(stops: steps.map { step -> Gradient.Stop in
             let eased = step * step * (3 - 2 * step)
-            return Gradient.Stop(color: .black.opacity(shade * eased), location: min(1, end + width * 0.18 * step))
+            return Gradient.Stop(color: .black.opacity(shade * eased), location: min(1, max(0, end + width * (0.18 * step - 0.13))))
         }, startPoint: .top, endPoint: .bottom)
     }
 }

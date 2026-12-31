@@ -268,15 +268,46 @@ struct LosslessBadge: View {
 
 /// The mark as a picture in the text's color, for menus, which only draw pictures.
 enum LosslessIcon {
-    static let menu: Image = {
-        let size = CGSize(width: 25, height: 15)
-        let drawn = UIGraphicsImageRenderer(size: size).image { context in
-            context.cgContext.addPath(LosslessMark().path(in: CGRect(origin: .zero, size: size)).cgPath)
+    static let menu = drawn(LosslessMark(), CGSize(width: 25, height: 15))
+    /// The two halves of the Dolby Atmos outline's symbol are too fine for a menu, so it gets the system's spatial sound symbol.
+    static let atmos = Image(systemName: "person.spatialaudio.fill")
+
+    private static func drawn(_ mark: some Shape, _ size: CGSize) -> Image {
+        let picture = UIGraphicsImageRenderer(size: size).image { context in
+            context.cgContext.addPath(mark.path(in: CGRect(origin: .zero, size: size)).cgPath)
             context.cgContext.setFillColor(UIColor.black.cgColor)
             context.cgContext.fillPath()
         }
-        return Image(uiImage: drawn.withRenderingMode(.alwaysTemplate))
-    }()
+        return Image(uiImage: picture.withRenderingMode(.alwaysTemplate))
+    }
+}
+
+/// Lossless and Dolby Atmos side by side at the end of a song's menu: each plays the song in that copy.
+struct CopyButtons: View {
+    let play: (LosslessPolicy.Copy) -> Void
+
+    var body: some View {
+        ControlGroup {
+            Button { play(.lossless) } label: { Label { Text("Lossless") } icon: { LosslessIcon.menu } }
+            Button { play(.atmos) } label: { Label { Text("Dolby Atmos") } icon: { LosslessIcon.atmos } }
+        }
+    }
+}
+
+/// Why a song isn't playing in the copy that was asked for.
+struct CopyAlert: ViewModifier {
+    let model: AppModel
+    /// False while another view shows it.
+    var isActive = true
+
+    func body(content: Content) -> some View {
+        content.alert("Audio Quality", isPresented: Binding(get: { isActive && model.copyNotice != nil },
+                                                            set: { if !$0 { model.copyNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text([model.copyNotice?.message, model.copyNotice?.detail].compactMap { $0 }.joined(separator: "\n\n"))
+        }
+    }
 }
 
 /// The Lossless mark, drawn as an outline so it is sharp at any size. The outline comes from the app's
@@ -444,6 +475,8 @@ struct AudioQualityCard: View {
 struct AudioQualitySettingsView: View {
     /// The lossless formats the computer says it can send (its /health `losslessCodecs`).
     let codecs: [String]
+    /// The song playing.
+    var quality: AudioQuality?
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
     @AppStorage(LosslessPolicy.codecKey) private var codec = LosslessPolicy.automatic
     @AppStorage(AudioQuality.atmosKey) private var atmos = true
@@ -479,19 +512,7 @@ struct AudioQualitySettingsView: View {
                     } label: {
                         LabeledContent("Use Lossless on", value: mode.title)
                     }
-                } footer: {
-                    Text("Songs play in Opus or AAC, as chosen in Settings, unless you turn on Lossless in a song's ··· menu. Lossless is about five times larger, so choose which networks may use it.")
-                }
-                .listRowBackground(Color.white.opacity(0.08))
-
-                Section {
                     Toggle("Dolby Atmos", isOn: $atmos)
-                } footer: {
-                    Text("Plays the Dolby Atmos file in your computer's music folder when there is one. Applies to songs you haven't saved yet. The equalizer is off for them.")
-                }
-                .listRowBackground(Color.white.opacity(0.08))
-
-                Section {
                     if codecs.count > 1 {
                         Picker("Format", selection: $codec) {
                             Text("Automatic").tag(LosslessPolicy.automatic)
@@ -503,11 +524,20 @@ struct AudioQualitySettingsView: View {
                         LabeledContent("Format", value: AudioQuality.name(codecs.first) ?? "ALAC")
                     }
                 } footer: {
-                    Text(codecs.count > 1
-                         ? "Applies to the next song you play. Automatic picks the best format your computer can send."
-                         : "Your computer sends every lossless song as ALAC, without losing any quality.")
+                    Text("Turn on Lossless for a song in its ··· menu. It's about five times larger. Dolby Atmos plays whenever your computer has it, without the equalizer.")
                 }
                 .listRowBackground(Color.white.opacity(0.08))
+
+                if let origin = quality?.origin {
+                    Section("This Song") {
+                        LabeledContent("Source", value: origin)
+                        if let seconds = quality?.originSeconds {
+                            LabeledContent("Time to Reach", value: "\(seconds.formatted(.number.precision(.fractionLength(seconds < 10 ? 1 : 0)))) s")
+                                .accessibilityValue("\(seconds.formatted(.number.precision(.fractionLength(0...1)))) seconds")
+                        }
+                    }
+                    .listRowBackground(Color.white.opacity(0.08))
+                }
             }
             .scrollContentBackground(.hidden)  // the sheet's own Liquid Glass shows through
             .navigationTitle("Audio Quality")
@@ -528,7 +558,7 @@ extension AudioQuality {
     /// "24-bit/176.4 kHz ALAC", as Apple Music writes it.
     var formatLine: String? {
         let codec = Self.name(codec)
-        if atmos == true { return codec }  // the card's title already says Dolby Atmos
+        if atmos == true { return detail ?? codec }  // "E-AC-3 · 48 kHz"; the title says Dolby Atmos
         let parts = [detail, codec == detail ? nil : codec].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
@@ -566,11 +596,13 @@ struct PlaybackScrubber: View {
     var body: some View {
         let duration = player.duration
         let shown = dragValue ?? player.currentTime
+        // The times are real ones: a 4:00 song at 0.8× lasts 5:00. The song's own clock, which the lyrics follow, stays.
+        let speed = player.speed
         VStack(spacing: 0) {
             CapsuleBar(
                 value: duration > 0 ? shown / duration : 0,
                 label: "Playback position",
-                valueText: duration > 0 ? "\(Self.spoken(shown)) of \(Self.spoken(duration))" : "Not available yet",
+                valueText: duration > 0 ? "\(Self.spoken(shown / speed)) of \(Self.spoken(duration / speed))" : "Not available yet",
                 onChange: { fraction in
                     player.isScrubbing = true
                     dragValue = fraction * duration
@@ -587,9 +619,9 @@ struct PlaybackScrubber: View {
             // The times at the ends; between them, as in Apple Music, the Lossless badge (or Loading…).
             ZStack {
                 HStack {
-                    Text(Self.format(shown))
+                    Text(Self.format(shown / speed))
                     Spacer()
-                    Text(duration > 0 ? "–" + Self.format(max(0, duration - shown)) : "--:--")
+                    Text(duration > 0 ? "–" + Self.format(max(0, duration - shown) / speed) : "--:--")
                 }
                 .accessibilityHidden(true)
                 if player.isBuffering {

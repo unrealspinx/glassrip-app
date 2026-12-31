@@ -11,7 +11,7 @@ struct ContentView: View {
     @AppStorage("serverToken") private var token = ""
     @AppStorage("onlineAddress") private var onlineAddress = ""
     @AppStorage("onlineKey") private var onlineKey = ""
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
     @State private var tab = AppTab.home
     @State private var query = ""
     @State private var showSettings = false
@@ -46,6 +46,7 @@ struct ContentView: View {
         .modifier(PlayerAccessory(model: model) { openPlayer(.artwork) })
         .modifier(FailureAnnouncements(model: model))
         .modifier(RestartAlert(model: model, isActive: !showSettings && !showPlayer))
+        .modifier(CopyAlert(model: model, isActive: !showPlayer))
         #if DEBUG
         .sheet(isPresented: $previewEqualizer) { NavigationStack { EqualizerView() } }
         .sheet(isPresented: $previewSources) { NavigationStack { SourcesView(model: model) } }
@@ -59,7 +60,9 @@ struct ContentView: View {
         }
         .onAppear(perform: firstAppear)
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await model.route.refresh() } }
+            guard phase == .active else { return }
+            if let track = model.player.current { model.restoreDetails(of: track) }
+            Task { await model.route.refresh() }
         }
         .onOpenURL(perform: offerPairing)
         .modifier(PairingQuestion(offer: $pairing) { offer in
