@@ -20,12 +20,11 @@ enum CanvasPolicy {
 }
 
 /// Animated artwork, looping without sound: 3:4 across the top with its bottom colours flowing on below it,
-/// frame by frame, or over the whole view.
+/// frame by frame (`flows`), or over the whole view.
 struct MotionArtworkView: UIViewRepresentable {
     let url: URL
     let isPlaying: Bool
     var flows = false
-    var fills = false
     /// Shown until the first frame has been read.
     var firstFlow: CGImage?
 
@@ -37,14 +36,13 @@ struct MotionArtworkView: UIViewRepresentable {
         var looper: AVPlayerLooper?
         var url: URL?
         var flows = false
-        var fills = false
 
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             clipsToBounds = true
             video.videoGravity = .resizeAspectFill
-            fade.colors = [0, 0.16, 0.5, 0.84, 1].map { UIColor.black.withAlphaComponent($0).cgColor }
+            fade.colors = [0, 0.16, 0.5, 0.84, 1, 1, 0].map { UIColor.black.withAlphaComponent($0).cgColor }
             flow.mask = fade
             layer.addSublayer(video)
             layer.addSublayer(flow)
@@ -61,7 +59,7 @@ struct MotionArtworkView: UIViewRepresentable {
         }
 
         func place() {
-            guard flows, !fills else {
+            guard flows else {
                 video.frame = bounds
                 flow.opacity = 0
                 return
@@ -72,7 +70,8 @@ struct MotionArtworkView: UIViewRepresentable {
             flow.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(bounds.height - top, 1))
             fade.frame = flow.bounds
             let part = min(1, (cover - top) / flow.bounds.height)
-            fade.locations = [0, 0.25, 0.5, 0.75, 1].map { NSNumber(value: Double(part) * $0) }
+            // Its end fades into the still colours the page goes on with.
+            fade.locations = [0, 0.25, 0.5, 0.75, 1].map { NSNumber(value: Double(part) * $0) } + [NSNumber(value: max(0.6, Double(part))), 1]
             flow.opacity = 1
         }
 
@@ -105,7 +104,7 @@ struct MotionArtworkView: UIViewRepresentable {
         }
 
         @objc private func readFrame() {
-            guard !fills, let item = video.player?.currentItem else { return }
+            guard let item = video.player?.currentItem else { return }
             guard let output = item.outputs.lazy.compactMap({ $0 as? AVPlayerItemVideoOutput }).first else {
                 // Small frames are enough. The looper plays several copies of the clip, each needing its own output.
                 item.add(AVPlayerItemVideoOutput(pixelBufferAttributes: [
@@ -119,7 +118,7 @@ struct MotionArtworkView: UIViewRepresentable {
             guard output.hasNewPixelBuffer(forItemTime: time),
                   let frame = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
                   let edge = ArtFlow.edge(of: frame) else { return }
-            show(ArtFlow.image(from: edge))
+            show(ArtFlow.image(from: edge, rows: 16))
         }
     }
 
@@ -130,14 +129,6 @@ struct MotionArtworkView: UIViewRepresentable {
             view.flows = flows
             view.setNeedsLayout()
             view.follow(view.window != nil && flows)
-        }
-        if view.fills != fills {
-            view.fills = fills
-            CATransaction.begin()
-            CATransaction.setAnimationDuration(0.35)
-            CATransaction.setDisableActions(UIAccessibility.isReduceMotionEnabled)
-            view.place()
-            CATransaction.commit()
         }
         if view.url != url {
             let player = AVQueuePlayer()

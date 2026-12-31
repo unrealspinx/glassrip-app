@@ -26,7 +26,7 @@ enum ArtFlow {
             let red = Float(pixels[at]), green = Float(pixels[at + 1]), blue = Float(pixels[at + 2])
             edge.append(SIMD3<Float>(red, green, blue))
         }
-        return black(edge)
+        return evened(edge)
     }
 
     /// The bottom edge of a video frame (BGRA).
@@ -38,7 +38,7 @@ enum ArtFlow {
         guard width >= columns, height > 8 else { return nil }
         let bytes = base.assumingMemoryBound(to: UInt8.self)
         let last = height - 1 - height / 100, first = last - height / 50
-        return black((0..<columns).map { column -> SIMD3<Float> in
+        return evened((0..<columns).map { column -> SIMD3<Float> in
             var sum = SIMD3<Float>(), count: Float = 0
             for y in first...last {
                 for x in (column * width / columns)..<((column + 1) * width / columns) {
@@ -52,27 +52,79 @@ enum ArtFlow {
         })
     }
 
-    /// A black edge has a little noise from compression; it becomes true black, which OLED screens turn off.
-    private static func black(_ edge: [SIMD3<Float>]) -> [SIMD3<Float>] {
-        edge.allSatisfy { $0.max() <= 16 } ? [SIMD3<Float>](repeating: .zero, count: edge.count) : edge
+    /// Where nearly the whole edge has one colour, the rest takes it too: a parental advisory label in the corner,
+    /// or a bit of lettering, would otherwise run down the screen as a dark stripe.
+    private static func evened(_ edge: [SIMD3<Float>]) -> [SIMD3<Float>] {
+        func middle(_ part: (SIMD3<Float>) -> Float) -> Float { edge.map(part).sorted()[edge.count / 2] }
+        let common = SIMD3<Float>(middle { $0.x }, middle { $0.y }, middle { $0.z })
+        let fits = edge.map { color -> Bool in
+            let away = color - common
+            return max(abs(away.x), abs(away.y), abs(away.z)) <= 28
+        }
+        guard fits.filter({ $0 }).count * 4 >= edge.count * 3 else { return edge }
+        return zip(edge, fits).map { $1 ? $0 : common }
     }
 
-    static func image(from edge: [SIMD3<Float>]) -> CGImage? {
-        let rows = 2
-        var pixels = [UInt8](repeating: 255, count: columns * rows * 4)
-        for row in 0..<rows {
-            for (column, color) in edge.enumerated() {
+    static func light(_ color: SIMD3<Float>) -> Float {
+        (0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z) / 255
+    }
+
+    /// Stripes as sharp as the cover where they start, softer the further down they get.
+    static func image(from edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
+        picture((0..<rows).map { softened(edge, by: 11 * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
+    }
+
+    /// Only the last row of `image`: what the flow has become at its end.
+    static func end(of edge: [SIMD3<Float>]) -> CGImage? {
+        let last = softened(edge, by: 11)
+        return picture([last, last])
+    }
+
+    private static func softened(_ edge: [SIMD3<Float>], by sigma: Float) -> [SIMD3<Float>] {
+        guard sigma >= 0.3 else { return edge }
+        let reach = Int(sigma * 2.5) + 1, count = edge.count
+        let weights = (0...reach).map { exp(-Float($0 * $0) / (2 * sigma * sigma)) }
+        return (0..<count).map { column -> SIMD3<Float> in
+            var sum = SIMD3<Float>(), total: Float = 0
+            for offset in -reach...reach {
+                var at = abs(column + offset)  // the edges mirror
+                if at >= count { at = max(0, 2 * count - 1 - at) }
+                let weight = weights[abs(offset)]
+                sum += edge[at] * weight
+                total += weight
+            }
+            return sum / total
+        }
+    }
+
+    private static func picture(_ rows: [[SIMD3<Float>]]) -> CGImage? {
+        var pixels = [UInt8](repeating: 255, count: columns * rows.count * 4)
+        for (row, colors) in rows.enumerated() {
+            for (column, color) in colors.enumerated() {
                 let at = (row * columns + column) * 4
-                pixels[at] = UInt8(color.x)
-                pixels[at + 1] = UInt8(color.y)
-                pixels[at + 2] = UInt8(color.z)
+                pixels[at] = UInt8(min(max(color.x, 0), 255))
+                pixels[at + 1] = UInt8(min(max(color.y, 0), 255))
+                pixels[at + 2] = UInt8(min(max(color.z, 0), 255))
             }
         }
         guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
-        return CGImage(width: columns, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: columns * 4,
+        return CGImage(width: columns, height: rows.count, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: columns * 4,
                        space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// How light a whole picture is, 0 to 1.
+    static func light(of image: CGImage) -> Float {
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        return pixels.reduce(0) { $0 + Float($1) } / Float(side * side * 255)
     }
 }
 
@@ -80,20 +132,26 @@ enum ArtFlow {
 struct MeltingStill: Equatable {
     let image: UIImage
     let flow: CGImage?
-    /// How light its bottom edge is, 0 (black) to 1 (white).
-    let light: Double
+    /// The flow's colours where it ends, for the rest of a long page.
+    let end: CGImage?
+    /// A white cover, with a white bottom edge: the text over it is black.
+    let isLight: Bool
+    /// How dark the flow has to be for white text. None over dark colours, which stay as they are.
+    let shade: Double
 
     /// `clean` is the same cover without a parental advisory label; only the flow comes from it.
     init(_ image: UIImage, clean: UIImage? = nil) {
         self.image = image
-        guard let edge = (clean ?? image).cgImage.flatMap({ ArtFlow.edge(of: $0) }) else {
-            (flow, light) = (nil, 1)
+        guard let picture = (clean ?? image).cgImage, let edge = ArtFlow.edge(of: picture) else {
+            (flow, end, isLight, shade) = (nil, nil, false, 0.4)
             return
         }
         flow = ArtFlow.image(from: edge)
-        var total: Float = 0
-        for color in edge { total += 0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z }
-        light = Double(total) / Double(edge.count) / 255
+        end = ArtFlow.end(of: edge)
+        let lights = edge.map { ArtFlow.light($0) }.sorted()
+        // Nine tenths of the edge are bright, and so is the picture as a whole.
+        isLight = lights[lights.count / 10] > 0.75 && ArtFlow.light(of: picture) > 0.5
+        shade = isLight ? 0 : max(0, 1 - 0.42 / max(Double(lights[lights.count * 3 / 4]), 0.01))
     }
 
     /// The first frame of an animated cover.
@@ -106,15 +164,26 @@ struct MeltingStill: Equatable {
     }
 }
 
+/// The colours a cover's flow ends in, over the whole view: they go on behind a page longer than the flow.
+struct MeltingEnd: View {
+    let still: MeltingStill?
+
+    var body: some View {
+        ZStack {
+            Color.paper
+            if let end = still?.end {
+                Image(decorative: end, scale: 1).resizable().interpolation(.high)
+                Color.black.opacity(still?.shade ?? 0)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// A cover from edge to edge whose bottom colours flow on down the screen. An animated cover's flow moves with it.
 struct MeltingArt: View {
     let still: MeltingStill?
     var video: URL?
-    var isPlaying = true
-    /// The video covers the whole view instead, behind the lyrics and the queue.
-    var fills = false
-    /// How dark the far end is, 1 being black.
-    let endDarkness: Double
     /// How far the flow goes below the cover, in widths. Nil fills the whole view.
     var fall: CGFloat?
 
@@ -127,9 +196,10 @@ struct MeltingArt: View {
             let cover = width * (video == nil ? 1 : 4 / 3)
             let height = fall.map { min(geometry.size.height, cover + width * $0) } ?? geometry.size.height
             ZStack(alignment: .top) {
-                Color.black
+                Color.paper
                 if let video {
-                    MotionArtworkView(url: video, isPlaying: isPlaying, flows: true, fills: fills, firstFlow: still?.flow)
+                    if let end = still?.end { Image(decorative: end, scale: 1).resizable().interpolation(.high) }
+                    MotionArtworkView(url: video, isPlaying: true, flows: true, firstFlow: still?.flow)
                 } else if let still {
                     Image(uiImage: still.image)
                         .resizable()
@@ -150,10 +220,10 @@ struct MeltingArt: View {
                 } else {
                     Image(systemName: "music.note")
                         .font(.system(size: 80))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(.ink.opacity(0.3))
                         .frame(width: width, height: cover)
                 }
-                if !fills { shade(end: min(1, cover / max(height, 1))).transition(.opacity) }
+                if let shade = still?.shade, shade > 0 { darkening(shade, by: min(1, cover / max(height, 1))) }
             }
             .frame(width: width, height: height, alignment: .top)
             .clipped()
@@ -168,15 +238,12 @@ struct MeltingArt: View {
                 .init(color: .black, location: part)]
     }
 
-    /// Dark enough for white text on any cover, and one gradient over cover and flow, so no edge shows.
-    private func shade(end: CGFloat) -> some View {
-        let base = max(0.15, 1 - 0.3 / max(still?.light ?? 0, 0.01))
-        let far = max(base, endDarkness)
-        return LinearGradient(stops: [.init(color: .clear, location: 0),
-                                      .init(color: .clear, location: end * 0.5),
-                                      .init(color: .black.opacity(base * 0.8), location: end * 0.85),
-                                      .init(color: .black.opacity(base), location: end),
-                                      .init(color: .black.opacity(far), location: 1)],
-                              startPoint: .top, endPoint: .bottom)
+    /// One soft gradient from the middle of the cover to its end, even from there on, so no band shows.
+    private func darkening(_ shade: Double, by end: CGFloat) -> some View {
+        let steps: [Double] = [0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1]
+        return LinearGradient(stops: steps.map { step -> Gradient.Stop in
+            let eased = step * step * (3 - 2 * step)
+            return Gradient.Stop(color: .black.opacity(shade * eased), location: end * (0.5 + 0.5 * step))
+        }, startPoint: .top, endPoint: .bottom)
     }
 }

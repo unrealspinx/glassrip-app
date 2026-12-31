@@ -156,6 +156,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Link("lrc.red", destination: URL(string: "https://lrc.red")!)
+                } header: {
+                    Text("Lyrics")
+                } footer: {
+                    Text("Some word-by-word lyrics come from this free site.")
+                }
+
+                Section {
                     LabeledContent("Saved on iPhone") {
                         Text(usage.map { "\($0.savedTracks) tracks · \($0.savedBytes.formatted(.byteCount(style: .file)))" } ?? "…")
                     }
@@ -186,11 +194,38 @@ struct SettingsView: View {
             })
             .task { usage = Library.usage(keeping: model.keysInUse) }
             .navigationBarTitleDisplayMode(.inline)
+            .modifier(RestartAlert(model: model))
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if model.isRestarting {
+                        ProgressView().accessibilityLabel("Restarting GlassRip on your computer")
+                    } else {
+                        Button("Restart GlassRip on Your Computer", systemImage: "arrow.clockwise") {
+                            Task { await model.restartServer() }
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
             }
         }
+    }
+}
+
+/// The computer's answer once its server has restarted, in the middle of the screen.
+struct RestartAlert: ViewModifier {
+    let model: AppModel
+    /// False while another view shows it.
+    var isActive = true
+
+    func body(content: Content) -> some View {
+        content.alert(model.restartNotice?.kind == .success ? "GlassRip Restarted" : "Couldn't Restart GlassRip",
+                      isPresented: Binding(get: { isActive && model.restartNotice != nil }, set: { if !$0 { model.restartNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.restartNotice?.message ?? "")
+        }
+        .sensoryFeedback(.success, trigger: model.restartNotice?.kind == .success) { _, now in isActive && now }
     }
 }

@@ -66,11 +66,6 @@ struct PlaybackSpeedSheet: View {
             }
             .pickerStyle(.segmented)
             .sensoryFeedback(.selection, trigger: Preset(rawValue: speed))
-
-            Text("Pitch follows the speed. Stays set for every song.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .tint(.white)
         .padding(.horizontal, 20)

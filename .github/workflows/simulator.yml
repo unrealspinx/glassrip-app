@@ -1,0 +1,47 @@
+name: Simulator screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Mac to run on"
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test the parts without a screen
+        run: |
+          mkdir -p build
+          FAILED=0
+          for t in LRCParser Pronunciation TrackID AudioQuality; do
+            xcrun swiftc "GlassRip/$t.swift" "Tests/${t}Tests/main.swift" -o "build/$t" || { FAILED=1; continue; }
+            if [ -f "Tests/${t}Tests/cases.json" ]; then "build/$t" "Tests/${t}Tests/cases.json" || FAILED=1; else "build/$t" || FAILED=1; fi
+          done
+          echo "TESTS_FAILED=$FAILED" >> "$GITHUB_ENV"
+      - run: command -v xcodegen || brew install xcodegen
+      - run: xcodegen generate
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build -project GlassRip.xcodeproj -scheme GlassRip -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$PWD/build/DerivedData" SYMROOT="$PWD/build/Products" \
+            ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO | grep -E "error:|warning: .*(main actor|deprecated)|BUILD" 
+      - name: Take screenshots
+        run: bash ci/screenshots.sh build/Products/Debug-iphonesimulator/GlassRip.app screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+      - name: Report failed tests
+        run: '[ "$TESTS_FAILED" = 0 ]'

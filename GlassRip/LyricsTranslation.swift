@@ -44,7 +44,7 @@ struct LyricLineView: View {
                     .frame(maxWidth: .infinity, alignment: line.otherVoice ? .trailing : .leading)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.ink)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenText)
     }
@@ -144,12 +144,12 @@ struct LyricLineView: View {
     /// White up to the point being sung, fading over about one letter to the brightness of the words to come.
     private static func gradient(fill: Double, softness: Double, rightToLeft: Bool) -> LinearGradient {
         let edge = fill * (1 + softness) - softness
-        func white(at x: Double) -> Color {
+        func ink(at x: Double) -> Color {
             let faded = min(max((x - edge) / softness, 0), 1)
-            return .white.opacity(1 - faded * (1 - unsung))
+            return .ink.opacity(1 - faded * (1 - unsung))
         }
         let places = [0, edge, edge + softness, 1].filter { (0...1).contains($0) }.sorted()
-        return LinearGradient(stops: places.map { Gradient.Stop(color: white(at: $0), location: $0) },
+        return LinearGradient(stops: places.map { Gradient.Stop(color: ink(at: $0), location: $0) },
                               startPoint: rightToLeft ? .trailing : .leading, endPoint: rightToLeft ? .leading : .trailing)
     }
 }
@@ -172,7 +172,7 @@ struct PauseDots: View {
                 ForEach(0..<3, id: \.self) { dot in
                     let filled: Double = min(max(progress * 3 - Double(dot), 0), 1)
                     Circle()
-                        .fill(.white.opacity(0.3 + 0.7 * filled))
+                        .fill(.ink.opacity(0.3 + 0.7 * filled))
                         .frame(width: size, height: size)
                 }
             }
@@ -270,10 +270,10 @@ struct LyricsOptionsButton: View {
     /// A small glyph in a circle: soft glass while off, filled white with the glyph cut out while on.
     private var label: some View {
         ZStack {
-            Circle().fill(.white.opacity(active ? 0.75 : 0.18))
+            Circle().fill(.ink.opacity(active ? 0.75 : 0.18))
             Image(systemName: "translate")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(.ink)
                 .blendMode(active ? .destinationOut : .normal)
         }
         .compositingGroup()

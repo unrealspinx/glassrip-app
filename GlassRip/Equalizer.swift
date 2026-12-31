@@ -218,32 +218,190 @@ struct EqualizerView: View {
                 Text("Applies to every song. Boosting lowers the overall volume a little, so the sound doesn't distort.")
             }
             Section {
-                ForEach(Equalizer.bands.indices, id: \.self) { index in
-                    let name = Self.name(Equalizer.bands[index])
-                    let gain = equalizer.gains[index]
-                    HStack(spacing: 12) {
-                        Text(name).frame(width: 62, alignment: .leading)
-                        Slider(value: Binding(get: { equalizer.gains[index] }, set: { equalizer.gains[index] = ($0 * 2).rounded() / 2 }),
-                               in: -Equalizer.limit...Equalizer.limit) { Text(name) }
-                            .accessibilityValue("\(gain.formatted()) decibels")
-                        Text(gain.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false))))
-                            .frame(width: 46, alignment: .trailing)
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.subheadline.monospacedDigit())
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
-                }
-            } header: {
-                Text("Bands (dB)")
+                EqualizerGraph(gains: $equalizer.gains)
+                    .opacity(equalizer.isOn ? 1 : 0.4)
+                    .disabled(!equalizer.isOn)
+                    .listRowInsets(EdgeInsets(top: 14, leading: 10, bottom: 12, trailing: 10))
             }
-            .disabled(!equalizer.isOn)
         }
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
     }
+}
 
-    private static func name(_ frequency: Double) -> String {
-        frequency >= 1000 ? "\((frequency / 1000).formatted()) kHz" : "\(Int(frequency)) Hz"
+/// The bands as points on a line, each dragged up or down, over a fading area, as in Spotify.
+private struct EqualizerGraph: View {
+    @Binding var gains: [Double]
+    @State private var held: Int?
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption) private var labelHeight: CGFloat = 18
+
+    private static let knob: CGFloat = 24
+
+    var body: some View {
+        VStack(spacing: 10) {
+            GeometryReader { geometry in
+                let points = places(in: geometry.size)
+                ZStack {
+                    ForEach(points.indices, id: \.self) { index in
+                        Capsule().fill(.primary.opacity(0.12))
+                            .frame(width: 3, height: geometry.size.height)
+                            .position(x: points[index].x, y: geometry.size.height / 2)
+                    }
+                    EqualizerLine(gains: gains, limit: Equalizer.limit, inset: Self.knob / 2, closed: true)
+                        .fill(LinearGradient(colors: [.accentColor.opacity(0.55), .accentColor.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+                    EqualizerLine(gains: gains, limit: Equalizer.limit, inset: Self.knob / 2, closed: false)
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    ForEach(points.indices, id: \.self) { index in
+                        knob(index).position(points[index])
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(EqualizerTouch(isEnabled: isEnabled) { point in
+                    let index = held ?? points.indices.min { abs(points[$0].x - point.x) < abs(points[$1].x - point.x) } ?? 0
+                    held = index
+                    let room = geometry.size.height - Self.knob
+                    let share = 1 - Double((point.y - Self.knob / 2) / max(room, 1))
+                    set(index, (share * 2 - 1) * Equalizer.limit)
+                } ended: { held = nil })
+            }
+            .frame(height: 210)
+            .animation(reduceMotion || held != nil ? nil : .smooth(duration: 0.3), value: gains)
+            HStack(spacing: 0) {
+                ForEach(Equalizer.bands.indices, id: \.self) { index in
+                    Text(held == index ? Self.decibels(gains[index]) : Self.short(Equalizer.bands[index]))
+                        .font(.caption.weight(held == index ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(held == index ? .primary : .secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: labelHeight)
+            .accessibilityHidden(true)
+        }
+        .sensoryFeedback(.selection, trigger: held.map { gains[$0] == 0 } ?? false)
+    }
+
+    private func knob(_ index: Int) -> some View {
+        Circle().fill(.white)
+            .frame(width: Self.knob, height: Self.knob)
+            .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+            .scaleEffect(held == index ? 1.2 : 1)
+            .accessibilityElement()
+            .accessibilityLabel(Self.spoken(Equalizer.bands[index]))
+            .accessibilityValue("\(gains[index].formatted()) decibels")
+            .accessibilityAdjustableAction { set(index, gains[index] + ($0 == .increment ? 1 : -1)) }
+    }
+
+    /// The points stand over the middle of their labels.
+    private func places(in size: CGSize) -> [CGPoint] {
+        EqualizerLine(gains: gains, limit: Equalizer.limit, inset: Self.knob / 2, closed: false).points(in: CGRect(origin: .zero, size: size))
+    }
+
+    private func set(_ index: Int, _ gain: Double) {
+        let rounded = min(max((gain * 2).rounded() / 2, -Equalizer.limit), Equalizer.limit)
+        if gains[index] != rounded { gains[index] = rounded }
+    }
+
+    private static func decibels(_ gain: Double) -> String {
+        gain.formatted(.number.precision(.fractionLength(1)).sign(strategy: .always(includingZero: false))) + " dB"
+    }
+
+    private static func short(_ frequency: Double) -> String {
+        frequency >= 1000 ? "\((frequency / 1000).formatted())K" : "\(Int(frequency))"
+    }
+
+    private static func spoken(_ frequency: Double) -> String {
+        frequency >= 1000 ? "\((frequency / 1000).formatted()) kilohertz" : "\(Int(frequency)) hertz"
+    }
+}
+
+/// A straight line through the bands' gains, or the area under it.
+private struct EqualizerLine: Shape {
+    var gains: [Double]
+    let limit: Double
+    let inset: CGFloat
+    let closed: Bool
+
+    var animatableData: EqualizerGains {
+        get { EqualizerGains(values: gains) }
+        set { gains = newValue.values }
+    }
+
+    func points(in rect: CGRect) -> [CGPoint] {
+        let step = rect.width / CGFloat(max(gains.count, 1)), room = max(rect.height - inset * 2, 1)
+        return gains.enumerated().map { index, gain in
+            let share = CGFloat((gain + limit) / (2 * limit))
+            return CGPoint(x: rect.minX + step * (CGFloat(index) + 0.5), y: rect.maxY - inset - room * share)
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let points = points(in: rect)
+        guard let first = points.first, let last = points.last else { return Path() }
+        var path = Path()
+        path.addLines(points)
+        if closed {
+            path.addLine(to: CGPoint(x: last.x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: first.x, y: rect.maxY))
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+private struct EqualizerGains: VectorArithmetic {
+    var values: [Double]
+    static var zero: EqualizerGains { EqualizerGains(values: []) }
+    private static func each(_ a: EqualizerGains, _ b: EqualizerGains, _ join: (Double, Double) -> Double) -> EqualizerGains {
+        let count = max(a.values.count, b.values.count)
+        return EqualizerGains(values: (0..<count).map {
+            join($0 < a.values.count ? a.values[$0] : 0, $0 < b.values.count ? b.values[$0] : 0)
+        })
+    }
+    static func + (a: EqualizerGains, b: EqualizerGains) -> EqualizerGains { each(a, b, +) }
+    static func - (a: EqualizerGains, b: EqualizerGains) -> EqualizerGains { each(a, b, -) }
+    mutating func scale(by factor: Double) { values = values.map { $0 * factor } }
+    var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
+}
+
+/// A finger on the graph moves a band at once. Scrolling the list and pulling the sheet down wait for it.
+private struct EqualizerTouch: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let moved: (CGPoint) -> Void
+    let ended: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    init(isEnabled: Bool, moved: @escaping (CGPoint) -> Void, ended: @escaping () -> Void) {
+        self.isEnabled = isEnabled
+        self.moved = moved
+        self.ended = ended
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let gesture = UILongPressGestureRecognizer()
+        gesture.minimumPressDuration = 0
+        gesture.allowableMovement = .greatestFiniteMagnitude
+        gesture.delegate = context.coordinator
+        gesture.isEnabled = isEnabled
+        return gesture
+    }
+
+    func updateUIGestureRecognizer(_ gesture: UILongPressGestureRecognizer, context: Context) {
+        gesture.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ gesture: UILongPressGestureRecognizer, context: Context) {
+        switch gesture.state {
+        case .began, .changed: moved(context.converter.location(in: .local))
+        default: ended()
+        }
     }
 }

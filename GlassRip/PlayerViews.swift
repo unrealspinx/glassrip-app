@@ -183,6 +183,8 @@ struct CapsuleBar: View {
     let valueText: String
     var step = 0.05
     var fill = 0.5
+    /// It is being dragged through something lying over it.
+    var held = false
     let onChange: (Double) -> Void
     var onEnd: () -> Void = {}
 
@@ -191,10 +193,10 @@ struct CapsuleBar: View {
     var body: some View {
         GeometryReader { geometry in
             let width = max(geometry.size.width, 1)
-            let dragging = startValue != nil
+            let dragging = startValue != nil || held
             ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.22))
-                Rectangle().fill(.white.opacity(dragging ? 1 : fill))
+                Rectangle().fill(.ink.opacity(0.22))
+                Rectangle().fill(.ink.opacity(dragging ? 1 : fill))
                     .frame(width: width * min(max(value, 0), 1))
             }
             .frame(height: dragging ? 12 : 7)
@@ -240,7 +242,7 @@ struct LosslessBadge: View {
         if let badge = quality.losslessBadge {
             Button(action: onTap) {
                 HStack(spacing: 3) {
-                    LosslessMarkView(width: textSize * 1.5, height: textSize * 0.9, lineWidth: 1.1)
+                    LosslessMarkView(width: textSize * 1.5, height: textSize * 0.9)
                     Text(badge)
                         .font(.system(size: textSize, weight: .semibold))
                         .lineLimit(1)
@@ -248,7 +250,7 @@ struct LosslessBadge: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(.white.opacity(highlighted ? 0.1 : 0), in: .rect(cornerRadius: 5, style: .continuous))
+                .background(.ink.opacity(highlighted ? 0.1 : 0), in: .rect(cornerRadius: 5, style: .continuous))
                 .padding(.horizontal, 8)
                 .frame(height: 28)  // a comfortable target around a small mark, with no background of its own
                 .contentShape(.rect)
@@ -260,83 +262,87 @@ struct LosslessBadge: View {
     }
 }
 
-/// The Lossless mark: the app's LosslessMark.png when a build adds one (white on clear, tinted like text),
-/// else the drawn coil below.
-struct LosslessMarkView: View {
-    let width: CGFloat
-    let height: CGFloat
-    let lineWidth: CGFloat
-
-    fileprivate static let image: UIImage? = Bundle.main.path(forResource: "LosslessMark", ofType: "png")
-        .flatMap { UIImage(contentsOfFile: $0) }
-
-    var body: some View {
-        if let image = Self.image {
-            Image(uiImage: image)
-                .renderingMode(.template)
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: width, height: height)
-        } else {
-            LosslessMark()
-                .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
-                .frame(width: width, height: height)
-        }
-    }
-}
-
 /// The mark as a picture in the text's color, for menus, which only draw pictures.
 enum LosslessIcon {
     static let menu: Image = {
         let size = CGSize(width: 25, height: 15)
         let drawn = UIGraphicsImageRenderer(size: size).image { context in
-            if let mark = LosslessMarkView.image {
-                let scale = min(size.width / mark.size.width, size.height / mark.size.height)
-                let fitted = CGSize(width: mark.size.width * scale, height: mark.size.height * scale)
-                mark.draw(in: CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2,
-                                     width: fitted.width, height: fitted.height))
-            } else {
-                let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-                context.cgContext.addPath(LosslessMark().path(in: bounds).cgPath)
-                context.cgContext.setStrokeColor(UIColor.black.cgColor)
-                context.cgContext.setLineWidth(1.4)
-                context.cgContext.setLineCap(.round)
-                context.cgContext.setLineJoin(.round)
-                context.cgContext.strokePath()
-            }
+            context.cgContext.addPath(LosslessMark().path(in: CGRect(origin: .zero, size: size)).cgPath)
+            context.cgContext.setFillColor(UIColor.black.cgColor)
+            context.cgContext.fillPath()
         }
         return Image(uiImage: drawn.withRenderingMode(.alwaysTemplate))
     }()
 }
 
-/// A coil of three loops, drawn to look like Apple's Lossless mark (Apple doesn't offer it as a symbol).
+/// The Lossless mark, drawn as an outline so it is sharp at any size. The outline comes from the app's
+/// LosslessMark.txt when a build adds one (a width, a height, then M x y, L x y, C x1 y1 x2 y2 x y and Z);
+/// otherwise it is a coil of three loops.
 struct LosslessMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        let points = Self.coil
-        let xs = points.map(\.x), ys = points.map(\.y)
-        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return Path() }
-        let scaleX = rect.width / (maxX - minX)
-        let scaleY = rect.height / (maxY - minY)
-        var path = Path()
-        for (index, point) in points.enumerated() {
-            let placed = CGPoint(x: rect.minX + (point.x - minX) * scaleX, y: rect.minY + (point.y - minY) * scaleY)
-            if index == 0 { path.move(to: placed) } else { path.addLine(to: placed) }
-        }
-        return path
-    }
-
-    /// A prolate cycloid: arches over the top, a small loop at the bottom between them.
-    private static let coil: [CGPoint] = {
-        let start = CGFloat.pi * 0.5
-        let end = CGFloat.pi * 6.5
-        let steps = 150
-        return (0...steps).map { step in
-            let t = start + (end - start) * CGFloat(step) / CGFloat(steps)
-            let x: CGFloat = t - 1.7 * sin(t)
-            let y: CGFloat = 1.7 * cos(t)
+    static let outline: (path: Path, size: CGSize)? = {
+        guard let url = Bundle.main.url(forResource: "LosslessMark", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        var parts = text.split(whereSeparator: \.isWhitespace).map(String.init)[...]
+        func number() -> CGFloat? { parts.popFirst().flatMap(Double.init).map { CGFloat($0) } }
+        func point() -> CGPoint? {
+            guard let x = number(), let y = number() else { return nil }
             return CGPoint(x: x, y: y)
         }
+        guard let width = number(), let height = number(), width > 0, height > 0 else { return nil }
+        var path = Path()
+        while let command = parts.popFirst() {
+            switch command {
+            case "M":
+                guard let to = point() else { return nil }
+                path.move(to: to)
+            case "L":
+                guard let to = point() else { return nil }
+                path.addLine(to: to)
+            case "C":
+                guard let first = point(), let second = point(), let to = point() else { return nil }
+                path.addCurve(to: to, control1: first, control2: second)
+            case "Z": path.closeSubpath()
+            default: return nil
+            }
+        }
+        return (path, CGSize(width: width, height: height))
     }()
+
+    /// A prolate cycloid: arches over the top, a small loop at the bottom between them.
+    private static let coil: Path = {
+        let start = CGFloat.pi * 0.5, end = CGFloat.pi * 6.5
+        var path = Path()
+        for step in 0...150 {
+            let t = start + (end - start) * CGFloat(step) / 150
+            let x: CGFloat = t - 1.7 * sin(t)
+            let y: CGFloat = 1.7 * cos(t)
+            if step == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+        }
+        return path
+    }()
+
+    func path(in rect: CGRect) -> Path {
+        if let (outline, size) = Self.outline {
+            let scale = min(rect.width / size.width, rect.height / size.height)
+            let move = CGAffineTransform(translationX: rect.midX - size.width * scale / 2, y: rect.midY - size.height * scale / 2)
+            return outline.applying(CGAffineTransform(scaleX: scale, y: scale).concatenating(move))
+        }
+        let line = Self.lineWidth(rect.height), box = rect.insetBy(dx: line / 2, dy: line / 2), bounds = Self.coil.boundingRect
+        guard box.width > 0, box.height > 0, bounds.width > 0, bounds.height > 0 else { return Path() }
+        let grow = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+            .concatenating(CGAffineTransform(scaleX: box.width / bounds.width, y: box.height / bounds.height))
+            .concatenating(CGAffineTransform(translationX: box.minX, y: box.minY))
+        return Self.coil.applying(grow).strokedPath(StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round))
+    }
+
+    private static func lineWidth(_ height: CGFloat) -> CGFloat { max(1, height * 0.1) }
+}
+
+struct LosslessMarkView: View {
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View { LosslessMark().fill().frame(width: width, height: height) }
 }
 
 /// Apple Music's card for the quality badge: the mark, the quality, its bit depth, sample rate and codec,
@@ -350,8 +356,7 @@ struct AudioQualityCard: View {
     // corners concentric with them, the text 14 pt further in.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LosslessMarkView(width: 60, height: 36, lineWidth: 2.6)
-
+            LosslessMarkView(width: 60, height: 36)
                 .foregroundStyle(.white.opacity(0.62))  // gray, as in Apple Music
                 .frame(maxWidth: .infinity)
                 .padding(.top, 23)
@@ -547,7 +552,7 @@ struct PlaybackScrubber: View {
                 }
             }
             .font(.caption.weight(.medium).monospacedDigit())
-            .foregroundStyle(.white.opacity(contrast == .increased ? 0.75 : 0.4))
+            .foregroundStyle(.ink.opacity(contrast == .increased ? 0.75 : 0.4))
             .frame(minHeight: 28)
             .padding(.top, -2)
             .offset(y: -9)  // closer to the bar, as in Apple Music; the layout below keeps its place

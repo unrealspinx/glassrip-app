@@ -465,9 +465,9 @@ struct PageActions: View {
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)  // the button keeps its size at the largest text sizes
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.paper)
                     .frame(width: 116, height: 44)
-                    .background(.white, in: .capsule)
+                    .background(.ink, in: .capsule)
                     .contentShape(.capsule)
             }
             .buttonStyle(.plain)
@@ -484,7 +484,7 @@ struct PageActions: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.ink)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .contentShape(.circle)

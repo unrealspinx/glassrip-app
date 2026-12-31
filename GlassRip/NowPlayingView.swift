@@ -32,18 +32,18 @@ struct NowPlayingView: View {
     @State private var motion: URL?
     /// Counts changes to whether this song's animated artwork is shown.
     @State private var canvasChanges = 0
-    /// The cover, and the animated one's first frame, for the art that fills the top of the player.
+    /// The cover that fills the top of the player.
     @State private var coverStill: MeltingStill?
-    @State private var motionStill: MeltingStill?
     /// Behind the lyrics and the queue the animated artwork is blurred unless this is turned off in Settings.
     @AppStorage("blurAnimatedCover") private var blurCanvas = true
 
     var body: some View {
         if let track = player.current {
             content(track)
-                .foregroundStyle(.white)
-                .tint(.white)
+                .foregroundStyle(.ink)
+                .tint(.ink)
                 .background { backdrop(track) }
+                .environment(\.colorScheme, isLight ? .light : .dark)
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
                     AudioQualitySettingsView(codecs: model.losslessCodecs)
@@ -52,13 +52,9 @@ struct NowPlayingView: View {
                 .onChange(of: track.id) { qualityCard = nil }
                 .task(id: [track.id, track.motionURL?.path ?? "", "\(canvasChanges)"]) { await findMotion(for: track) }
                 .task(id: track.artworkURL) { await loadCover(track.artworkURL) }
-                .task(id: motion) {
-                    motionStill = nil
-                    if let motion, let frame = await MeltingStill.frame(of: motion), !Task.isCancelled { motionStill = frame }
-                }
                 .offset(y: dragOffset)
                 .presentationBackground(.clear)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(isLight ? .light : .dark)  // the status bar too
                 .accessibilityAction(.escape) { dismiss() }
                 .task(id: autoHideKey) { await autoHide() }
                 .sheet(isPresented: $showSpeed) {
@@ -91,15 +87,22 @@ struct NowPlayingView: View {
 
     private func backdrop(_ track: Track) -> some View {
         ZStack {
-            Color.black
-            if !fillsTop || shown != .artwork { ArtworkBackdrop(url: track.artworkURL).transition(.opacity) }
-            if fillsTop, shown == .artwork || backgroundMotion != nil {
-                // The cover, still or animated, fills the top from edge to edge and its bottom colours flow down the
-                // whole player. An animated one grows to fill the screen behind the lyrics and the queue.
+            ArtworkBackdrop(url: track.artworkURL, light: isLight)
+            if fillsTop, shown == .artwork, backgroundMotion == nil {
+                // The cover goes from edge to edge, and its bottom colours flow down the whole player.
+                MeltingArt(still: coverStill).transition(.opacity)
+            }
+            if let backgroundMotion {
+                // Animated artwork fills the whole screen, behind every panel. The same video stays in place when the
+                // panel changes; only what lies over it does.
                 ZStack {
-                    MeltingArt(still: backgroundMotion == nil ? coverStill : (motionStill ?? coverStill),
-                               video: backgroundMotion, isPlaying: player.isPlaying, fills: shown != .artwork, endDarkness: 0.55)
-                    if shown != .artwork {
+                    MotionArtworkView(url: backgroundMotion, isPlaying: player.isPlaying)
+                    if shown == .artwork {
+                        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.4),
+                                               .init(color: .black.opacity(0.35), location: 0.62),
+                                               .init(color: .black.opacity(0.7), location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    } else {
                         if blurCanvas { Rectangle().fill(.thinMaterial) }
                         Color.black.opacity(blurCanvas ? 0.2 : 0.45)
                     }
@@ -121,7 +124,7 @@ struct NowPlayingView: View {
     private func content(_ track: Track) -> some View {
         VStack(spacing: 0) {
             Button { dismiss() } label: {
-                Capsule().fill(.white.opacity(0.35))
+                Capsule().fill(.ink.opacity(0.35))
                     .frame(width: 60, height: 4)
                     .padding(.top, 7)
                     .frame(maxWidth: .infinity, minHeight: 33, alignment: .top)
@@ -217,7 +220,7 @@ struct NowPlayingView: View {
                         if track.info.explicit == true {
                             Image(systemName: "e.square.fill")
                                 .font(shown == .artwork ? .callout : .subheadline)
-                                .foregroundStyle(.white.opacity(0.65))
+                                .foregroundStyle(.ink.opacity(0.65))
                                 .accessibilityLabel("Explicit")
                         }
                     }
@@ -226,7 +229,7 @@ struct NowPlayingView: View {
                     artistLink(MusicPage.artistPages(of: track)) {
                         Text(artist)
                             .font(shown == .artwork ? .title3 : .callout)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.ink.opacity(0.55))
                     }
                 }
             }
@@ -382,7 +385,7 @@ struct NowPlayingView: View {
             if let failure = player.failure {
                 Label(failure, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.ink)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -437,6 +440,9 @@ struct NowPlayingView: View {
     private var backgroundMotion: URL? {
         verticalSizeClass != .compact ? motion : nil
     }
+
+    /// A white cover: the player is white, with black text.
+    private var isLight: Bool { backgroundMotion == nil && coverStill?.isLight == true }
 
     /// Covers fill the top of the player, except in landscape.
     private var fillsTop: Bool { verticalSizeClass != .compact }
@@ -527,9 +533,9 @@ struct NowPlayingView: View {
         return Button { show(active ? .artwork : target) } label: {
             Image(systemName: active && target == .lyrics ? "quote.bubble.fill" : symbol)
                 .font(.title3.weight(.medium))
-                .foregroundStyle(active ? Color.black.opacity(0.75) : Color.white.opacity(0.65))
+                .foregroundStyle(active ? Color.paper.opacity(0.75) : Color.ink.opacity(0.65))
                 .frame(width: 38, height: 38)
-                .background(.white.opacity(active ? 0.65 : 0), in: .circle)
+                .background(.ink.opacity(active ? 0.65 : 0), in: .circle)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -590,9 +596,11 @@ private struct FavoriteButton: View {
 
 // MARK: - Backdrop
 
-/// The cover's own colors, blended across the screen as in Apple Music and dark enough to keep white text readable.
+/// The cover's own colors, blended across the screen as in Apple Music and dark enough to keep white text readable,
+/// or light enough for black text.
 private struct ArtworkBackdrop: View {
     let url: URL?
+    let light: Bool
     @State private var colors = Self.plain
     private static let plain = [Color](repeating: Color(hue: 0.6, saturation: 0.2, brightness: 0.2), count: 9)
     private static let points: [SIMD2<Float>] = [[0, 0], [0.5, 0], [1, 0],
@@ -602,15 +610,16 @@ private struct ArtworkBackdrop: View {
     var body: some View {
         MeshGradient(width: 3, height: 3, points: Self.points, colors: colors)
             .animation(.easeInOut(duration: 0.5), value: colors)
-            .task(id: url) {
+            .task(id: [url?.path ?? "", "\(light)"]) {
                 guard let url else { return colors = Self.plain }
-                let found = await Task.detached(priority: .userInitiated) { Self.palette(url) }.value
+                let light = light
+                let found = await Task.detached(priority: .userInitiated) { Self.palette(url, light: light) }.value
                 if !Task.isCancelled { colors = found ?? Self.plain }
             }
     }
 
     /// The cover shrunk to three by three colors, from the top left.
-    private nonisolated static func palette(_ url: URL) -> [Color]? {
+    private nonisolated static func palette(_ url: URL, light: Bool) -> [Color]? {
         guard let image = ArtworkView.read(url, pixels: 48)?.cgImage else { return nil }
         var pixels = [UInt8](repeating: 0, count: 36)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -628,6 +637,7 @@ private struct ArtworkBackdrop: View {
             UIColor(red: CGFloat(pixels[start]) / 255, green: CGFloat(pixels[start + 1]) / 255,
                     blue: CGFloat(pixels[start + 2]) / 255, alpha: 1)
                 .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+            if light { return Color(hue: hue, saturation: min(saturation, 0.3), brightness: max(brightness, 0.86)) }
             return Color(hue: hue, saturation: min(saturation, 0.75), brightness: min(max(brightness * 0.6, 0.14), 0.36))
         }
     }
@@ -712,7 +722,7 @@ private struct QueuePanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.body)
                 if let artist {
-                    Text(artist).font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                    Text(artist).font(.subheadline).foregroundStyle(.ink.opacity(0.65))
                 }
             }
             .rowLineLimit(1)
@@ -729,7 +739,7 @@ private struct QueuePanel: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(result.displayTitle).font(.body)
                     if let artist = result.artistText {
-                        Text(artist).font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                        Text(artist).font(.subheadline).foregroundStyle(.ink.opacity(0.65))
                     }
                 }
                 .rowLineLimit(1)
@@ -749,7 +759,7 @@ private struct QueuePanel: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(track.title).font(.body)
                     if let artist = track.artist {
-                        Text(artist).font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                        Text(artist).font(.subheadline).foregroundStyle(.ink.opacity(0.65))
                     }
                 }
                 .rowLineLimit(1)
@@ -875,16 +885,16 @@ private struct LyricsPanel: View {
     private var translationStatus: some View {
         if translating {
             if let translationNote {
-                Text(translationNote).font(.footnote).foregroundStyle(.white.opacity(0.75))
+                Text(translationNote).font(.footnote).foregroundStyle(.ink.opacity(0.75))
             } else if !translationReady {
                 Button("Download \(LyricsTranslations.names(missingPacks)) and Translate") { translationReady = true; startTranslation() }
                     .font(.footnote.weight(.semibold))
             } else if writtenByPeople {
-                Text("Translated by people").font(.caption).foregroundStyle(.white.opacity(0.65))
+                Text("Translated by people").font(.caption).foregroundStyle(.ink.opacity(0.65))
             } else if !translations.isEmpty {
                 Text(untranslatable.isEmpty ? "Translated on this iPhone"
                      : "Translated on this iPhone. Lines in \(LyricsTranslations.names(untranslatable)) can't be translated here.")
-                    .font(.caption).foregroundStyle(.white.opacity(0.65))
+                    .font(.caption).foregroundStyle(.ink.opacity(0.65))
             }
         }
     }
@@ -1003,12 +1013,9 @@ private struct LyricsPanel: View {
     @ViewBuilder
     private func source(_ kind: String, _ name: String?) -> some View {
         if let name {
-            // lrc.red asks for a link back wherever its lyrics are shown.
-            (name == "lrc.red" ? Text("\(kind) from [lrc.red](https://lrc.red)") : Text("\(kind) from \(name)"))
+            Text("\(kind) from \(name)")
                 .font(.caption)
-                .tint(.white)
-                .underline(name == "lrc.red")
-                .foregroundStyle(.white.opacity(0.65))
+                .foregroundStyle(.ink.opacity(0.65))
         }
     }
 }
@@ -1060,7 +1067,8 @@ private struct SyncedLyrics: View {
             guard let newIndex, !browsing else { return }
             // In a fast verse the next line is already close: move sooner, so it is in place when it is sung.
             let next = newIndex + 1 < lines.count ? lines[newIndex + 1].time - lines[newIndex].time : 5
-            withAnimation(reduceMotion ? nil : .smooth(duration: min(0.5, max(0.2, next * 0.4)))) {
+            // `next` is in the song's time: at half speed it lasts twice as long.
+            withAnimation(reduceMotion ? nil : .smooth(duration: min(0.5, max(0.2, next / player.speed * 0.4)))) {
                 proxy.scrollTo(newIndex, anchor: Self.anchor)
             }
         }
@@ -1097,7 +1105,7 @@ private struct SyncedLyrics: View {
             .accessibilityHidden(!isCurrent)
     }
 
-    private var currentIndex: Int? { LRCParser.currentIndex(of: lines, at: player.liveTime) }
+    private var currentIndex: Int? { LRCParser.currentIndex(of: lines, at: player.liveTime, lead: 0.15 * player.speed) }
 
     /// The player's own updates come four times a second, which is late for a line that starts in between.
     private func follow() async {

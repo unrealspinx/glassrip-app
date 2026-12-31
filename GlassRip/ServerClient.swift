@@ -221,6 +221,16 @@ struct ServerClient {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
+    /// POST /restart: the server's instance before it stops. The next one answers /health with another.
+    func restart() async throws -> String {
+        var post = request("restart", timeout: 15)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        post.httpBody = Data(#"{"restart": true}"#.utf8)
+        let answer = try JSONSerialization.jsonObject(with: try await send(post)) as? [String: Any]
+        return answer?["instance"] as? String ?? ""
+    }
+
     /// Songs from JioSaavn or YouTube through the computer. Cancelling the task cancels the request.
     /// Servers before JioSaavn support ignore `source` and search YouTube Music.
     func search(_ query: String, source: SearchSource) async throws -> SearchAnswer {

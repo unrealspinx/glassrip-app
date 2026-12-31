@@ -140,21 +140,20 @@ struct ArtistView: View {
     private var header: some View {
         ZStack(alignment: .bottom) {
             PageCover(image: cover, tint: tint)
-            VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 14) {
                 // The name as the artist draws it, or in plain letters.
                 Group {
                     if let logo {
                         Image(uiImage: logo)
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 280, maxHeight: 110)
+                            .frame(maxWidth: 280, maxHeight: 110, alignment: .leading)
                             .shadow(color: .black.opacity(0.45), radius: 10)
                             .accessibilityLabel(displayName)
                     } else {
                         Text(displayName)
                             .font(.largeTitle.bold())
-                            .foregroundStyle(.white)
-                            .multilineTextAlignment(.center)
+                            .foregroundStyle(.ink)
                             .lineLimit(2)
                             .minimumScaleFactor(0.7)
                     }
@@ -165,7 +164,7 @@ struct ArtistView: View {
                     if let first = list.first { playSongs(list, from: first, model: model) }
                 })
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal)
         }
     }
@@ -174,10 +173,10 @@ struct ArtistView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("About the artist")
                 .font(.title3.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(.ink)
             Text(bio)
                 .font(.body)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.ink.opacity(0.85))
                 .lineLimit(bioOpen ? nil : 3)
             if bio.count > 140 {
                 Button(bioOpen ? "Less" : "More") { withAnimation(.smooth) { bioOpen.toggle() } }
@@ -194,12 +193,12 @@ struct ArtistView: View {
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .foregroundStyle(.white)
+                .foregroundStyle(.ink)
                 .frame(height: 64)
                 .accessibilityHidden(true)
             Text("Signed by \(page.name)")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.ink.opacity(0.6))
         }
         .padding(.horizontal)
         .accessibilityElement(children: .combine)
@@ -211,7 +210,7 @@ struct ArtistView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(page?.songs?.isEmpty == false ? "Top Songs" : "On This iPhone")
                     .font(.title3.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.ink)
                     .padding(.horizontal)
                 ForEach(songs) { song in
                     PageSongRow(song: song, showArtwork: true, client: model.client, isCurrent: model.isCurrent(song),
@@ -235,10 +234,10 @@ struct ArtistView: View {
                     HStack(spacing: 5) {
                         Text(title)
                             .font(.title3.bold())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.ink)
                         Image(systemName: "chevron.right")
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(.ink.opacity(0.5))
                             .accessibilityHidden(true)
                     }
                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
@@ -268,7 +267,7 @@ struct ArtistView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Albums")
                 .font(.title3.bold())
-                .foregroundStyle(.white)
+                .foregroundStyle(.ink)
                 .padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 14) {
@@ -378,7 +377,7 @@ struct AlbumView: View {
         let all = songs
         let shown = arranged(all)
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()  // never a flat colour made from the cover: it turned tan or brown on many
+            MeltingEnd(still: still).ignoresSafeArea()  // the cover's colours go on to the end of the page
             ScrollView {
                 VStack(spacing: 14) {
                     header(shown)
@@ -388,17 +387,21 @@ struct AlbumView: View {
                     footer(all)
                 }
                 .padding(.bottom, 30)
-                .background(alignment: .top) { melting }
+                .foregroundStyle(.ink)
+                .background(alignment: .top) { MeltingArt(still: still, video: motion, fall: 0.95) }
             }
+            #if DEBUG
+            .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
+            #endif
             .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
             .scrollEdgeEffectHidden(true, for: .top)  // and nothing blurs it while scrolling
         }
         .safeAreaInset(edge: .top) { if searching { searchField } }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, scheme)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarColorScheme(scheme, for: .navigationBar)
         .toolbar { toolbarItems(shown) }
         .safeAreaInset(edge: .bottom) { PageToast(model: model) }
         .task { await load() }
@@ -414,10 +417,11 @@ struct AlbumView: View {
 
     // MARK: Parts
 
-    /// The cover from edge to edge, 1:1, or the animated one, 3:4, flowing down behind the songs into black.
-    private var melting: some View {
-        MeltingArt(still: motion == nil ? art : (motionStill ?? art), video: motion, endDarkness: 1, fall: 0.95)
-    }
+    /// The cover from edge to edge, 1:1, or the animated one, 3:4, flows down behind the songs.
+    private var still: MeltingStill? { motion == nil ? art : (motionStill ?? art) }
+
+    /// Black text on a white cover.
+    private var scheme: ColorScheme { still?.isLight == true ? .light : .dark }
 
     /// As in Apple Music: the cover fills the top, then the title and artist centered over its fade, Play and
     /// Shuffle, and the description.
@@ -427,7 +431,7 @@ struct AlbumView: View {
             VStack(spacing: 2) {
                 titleText
                     .font(.title2.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.ink)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
                 artistLine
@@ -438,7 +442,7 @@ struct AlbumView: View {
                             plusSymbol: "arrow.down") { shuffled in play(shown, shuffled: shuffled) }
                     .padding(.top, 12)
                 if let about = page?.about, !about.isEmpty { aboutText(about) }
-                Divider().overlay(.white.opacity(0.25)).padding(.top, 14)
+                Divider().overlay(.ink.opacity(0.25)).padding(.top, 14)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
@@ -457,7 +461,7 @@ struct AlbumView: View {
     private var titleText: Text {
         let name = page?.title ?? title
         guard page?.explicit == true else { return Text(verbatim: name) }
-        let mark = Text(Image(systemName: "e.square.fill")).foregroundStyle(.white.opacity(0.6))
+        let mark = Text(Image(systemName: "e.square.fill")).foregroundStyle(.ink.opacity(0.6))
         return Text("\(name) \(mark)")
     }
 
@@ -473,12 +477,12 @@ struct AlbumView: View {
             HStack(spacing: 4) {
                 if !text.isEmpty { Text(text + (badge == nil ? "" : " ·")) }
                 if let badge {
-                    LosslessMarkView(width: 15, height: 9, lineWidth: 1.1)
+                    LosslessMarkView(width: 15, height: 9)
                     Text(badge)
                 }
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(.ink.opacity(0.85))
             .accessibilityElement(children: .combine)
         }
     }
@@ -487,7 +491,7 @@ struct AlbumView: View {
         // Two lines with MORE at the end of the second, as in Apple Music; tapping shows all of it.
         Text(about)
             .font(.subheadline)
-            .foregroundStyle(.white.opacity(0.8))
+            .foregroundStyle(.ink.opacity(0.8))
             .lineLimit(aboutOpen ? nil : 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .mask {
@@ -508,7 +512,7 @@ struct AlbumView: View {
                 if !aboutOpen, about.count > 90 {
                     Text("MORE")
                         .font(.footnote.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.ink)
                         .accessibilityHidden(true)
                 }
             }
@@ -548,7 +552,7 @@ struct AlbumView: View {
                 searchFocused = false
                 withAnimation(.smooth) { searching = false }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.ink)
             .frame(minHeight: 44)
         }
         .padding(.horizontal)
@@ -568,7 +572,7 @@ struct AlbumView: View {
                 } addToQueue: {
                     if let queued = song.queued { model.enqueue(queued, next: false) }
                 }
-                Divider().overlay(.white.opacity(0.25)).padding(.leading, 56)
+                Divider().overlay(.ink.opacity(0.25)).padding(.leading, 56)
             }
         }
     }
@@ -577,18 +581,18 @@ struct AlbumView: View {
     private func footer(_ all: [PageSong]) -> some View {
         if all.isEmpty, loading, isPlaylistLink {
             ProgressView("Opening the playlist…")
-                .tint(.white)
-                .foregroundStyle(.white.opacity(0.8))
+                .tint(.ink)
+                .foregroundStyle(.ink.opacity(0.8))
                 .padding()
         } else if all.isEmpty, !loading, !(isPlaylistLink && problem != nil) {
             Text(isPlaylistLink ? "This playlist has no songs that can be played." : "No songs from this album are saved on this iPhone.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.ink.opacity(0.6))
                 .padding()
         } else if !all.isEmpty {
             Text(summary(all))
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.ink.opacity(0.6))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
         }
@@ -606,12 +610,12 @@ struct AlbumView: View {
         if isPlaylist {
             Text(artists.map(\.name).joined(separator: ", "))
                 .font(.body)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(.ink.opacity(0.8))
         } else if artists.count == 1, let one = artists.first {
             Button(one.name) { openArtist(one) }
                 .buttonStyle(.plain)
                 .font(.body)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(.ink.opacity(0.8))
                 .multilineTextAlignment(.center)
                 .contentShape(Rectangle().inset(by: -9))  // easy to tap without spreading the lines
         } else {
@@ -619,7 +623,7 @@ struct AlbumView: View {
                 ForEach(artists, id: \.name) { one in Button(one.name) { openArtist(one) } }
             }
             .font(.body)
-            .foregroundStyle(.white.opacity(0.8))
+            .foregroundStyle(.ink.opacity(0.8))
             .multilineTextAlignment(.center)
             .contentShape(Rectangle().inset(by: -9))
         }
@@ -637,7 +641,7 @@ struct AlbumView: View {
                     .frame(maxWidth: 120)
                 Text("Saving \(min(bulk.done + 1, bulk.total)) of \(bulk.total)")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.8))
+                    .foregroundStyle(.ink.opacity(0.8))
                 Spacer()
                 Button("Stop", action: model.cancelBulk)
                     .buttonStyle(.glass)

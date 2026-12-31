@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 
 /// Something the user asked to play that isn't playing yet, because the computer is preparing it.
 struct PlayRequest: Equatable {
@@ -367,6 +368,10 @@ final class AppModel {
         requestTask = Task { await prepare(request, link: link) }
     }
 
+    /// The server is being restarted from Settings, and how that ended.
+    private(set) var isRestarting = false
+    var restartNotice: Notice?
+
     func cancelRequest() {
         requestTask?.cancel()
         requestTask = nil
@@ -411,7 +416,7 @@ final class AppModel {
             }
             Diagnostics.log("ready \(state.key) after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             request?.stage = .starting
-            let track = try beginStream(state, client: client)
+            let track = try beginStream(state, client: client, cover: original.artworkPath)
             guard isActive(original) else { return }  // the transfer goes on and still saves the track
             request = nil
             begin(track, continuing: original.continuing, replacing: original.replacing)
@@ -437,27 +442,35 @@ final class AppModel {
     }
 
     /// Starts streaming a prepared track and lists it as saving.
-    private func beginStream(_ state: PreparedTrack, client: ServerClient) throws -> Track {
+    /// `cover` is the picture the song had in the list it was picked from, for when the song's own is late or missing.
+    private func beginStream(_ state: PreparedTrack, client: ServerClient, cover: String? = nil) throws -> Track {
         if let item = savingItem(forKey: state.key) { return item.track }
         let (item, download) = try makeDownload(state, client: client)
         downloads[state.key] = download
         saving.insert(item, at: 0)
         download.start()
         Task { await self.streamMotion(state.key, client: client) }
-        Task { await self.fetchLateDetails(state, client: client) }
+        Task { await self.fetchLateDetails(state, client: client, listed: cover) }
         return item.track
     }
 
     /// A slow lyrics or artwork site never holds a song back, so its cover or lyrics may reach the computer
-    /// after the song was sent. Asked for again twice, for the songs that came without them.
-    private func fetchLateDetails(_ sent: PreparedTrack, client: ServerClient) async {
+    /// after the song was sent. Asked for again a few times, for the songs that came without them; until then the
+    /// cover from the list stands in.
+    private func fetchLateDetails(_ sent: PreparedTrack, client: ServerClient, listed: String?) async {
         let noCover = sent.artworkData == nil, noLyrics = (sent.lyrics?.synced ?? "").isEmpty
         guard noCover || noLyrics else { return }
-        for wait in [6, 15] {
+        var standIn: URL?
+        if noCover, let listed, let data = try? await client.data(path: listed), UIImage(data: data) != nil,
+           let track = savingItem(forKey: sent.key)?.track, track.artworkURL == nil {
+            try? applyDetails(track.info, synced: nil, artwork: (data, data.first == 0x89 ? "png" : "jpg"), to: track, key: sent.key)
+            standIn = savingItem(forKey: sent.key)?.track.artworkURL
+        }
+        for wait in [6, 15, 40] {
             try? await Task.sleep(for: .seconds(wait))
             guard let track = savingItem(forKey: sent.key)?.track else { return }
             guard let late = try? await client.status(sent.key), late.stage == "ready" else { continue }
-            let cover = noCover && track.artworkURL == nil ? late.artworkData : nil
+            let cover = noCover && track.artworkURL == standIn ? late.artworkData : nil
             let hasNewLyrics = noLyrics && track.lrcURL == nil && !(late.lyrics?.synced ?? "").isEmpty
             guard cover != nil || hasNewLyrics else { continue }
             Diagnostics.log("details of \(sent.key) arrived late")
@@ -872,6 +885,37 @@ final class AppModel {
     }
 
     // MARK: Connection test
+
+    /// Settings' restart button. The computer's own words come back once its server answers again.
+    func restartServer() async {
+        guard !isRestarting else { return }
+        guard client != nil else {
+            restartNotice = Notice(kind: .error, message: "Enter your computer's address first.")
+            return
+        }
+        isRestarting = true
+        defer { isRestarting = false }
+        do {
+            let reached = try await reach { try await $0.restart() }
+            let before = reached.answer
+            Diagnostics.log("restart: asked for")
+            let started = Date()
+            while Date().timeIntervalSince(started) < 90 {
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let info = try? await reached.client.health(), let now = info["instance"] as? String, now != before else { continue }
+                let told = (info["restarted"] as? [String: Any])?["message"] as? String
+                Diagnostics.log("restart: back after \(Int(Date().timeIntervalSince(started))) s")
+                restartNotice = Notice(kind: .success, message: told ?? "GlassRip on your computer is running again.")
+                return
+            }
+            restartNotice = Notice(kind: .error, message: "GlassRip on your computer didn't answer again within 90 seconds. Look at its window there.")
+        } catch {
+            let problem = ServerClient.describe(error)
+            restartNotice = problem.message.contains("too old") || (error as? ServerError)?.code == "server_outdated"
+                ? Notice(kind: .error, message: "GlassRip on your computer is too old to restart from here. Update it, then try again.")
+                : problem
+        }
+    }
 
     func checkServer() async {
         isChecking = true

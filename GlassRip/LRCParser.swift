@@ -176,20 +176,29 @@ enum LRCParser {
                 if outside.hasSuffix(" "), !inside.hasSuffix(" ") { inside += " " }
                 adlibs.append(LyricWord(text: inside, start: word.start, end: word.end))
             }
-            if hasLetters(outside) {
-                main.append(LyricWord(text: outside, start: word.start, end: word.end))
-            } else if let last = main.last {
-                let mark = outside.trimmingCharacters(in: .whitespaces)
-                if !mark.isEmpty { main[main.count - 1].text = last.text.trimmingCharacters(in: .whitespaces) + mark + " " }
+            if let last = main.last, outside.hasPrefix(",") || !hasLetters(outside) {
+                let mark = String(outside.prefix { !$0.isLetter && !$0.isNumber }).trimmingCharacters(in: .whitespaces)
+                if !mark.isEmpty { main[main.count - 1].text = closed(last.text.trimmingCharacters(in: .whitespaces), with: mark) + " " }
+                outside = String(outside.drop { !$0.isLetter && !$0.isNumber })
             }
+            if hasLetters(outside) { main.append(LyricWord(text: outside, start: word.start, end: word.end)) }
         }
         if let last = adlibs.last { adlibs[adlibs.count - 1].text = last.text.trimmingCharacters(in: .whitespaces) }
         return (main, adlibs)
     }
 
-    /// Text that lost a part of itself, without the double spaces and loose commas that leaves.
+    /// A word with the mark that followed a bracket after it: "O," and "," stay "O,", and "friend," and "." become "friend.".
+    private static func closed(_ word: String, with mark: String) -> String {
+        if mark.hasPrefix(","), let end = word.last, ",.!?;:".contains(end) { return word + mark.dropFirst() }
+        if word.hasSuffix(","), let first = mark.first, ".!?;:".contains(first) { return word.dropLast() + mark }
+        return word + mark
+    }
+
+    /// Text that lost a part of itself, without the double spaces and loose or doubled commas that leaves.
     private static func tidied(_ text: String) -> String {
         let closed = text.replacingOccurrences(of: #"\s+([,.!?;:])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"([,.!?;:]),+"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #",([.!?;:])"#, with: "$1", options: .regularExpression)
             .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         return closed.trimmingCharacters(in: .whitespaces)
             .replacingOccurrences(of: #"^[,.;:]\s*"#, with: "", options: .regularExpression)
@@ -201,7 +210,8 @@ enum LRCParser {
 
     /// A line in brackets, or inside a bracket that runs over several lines, is sung by another voice
     /// (a sample, a hook, a second singer). As in Apple Music it goes on the other side, without the brackets.
-    /// "(Yeah) back to me" isn't one: the main voice sings after the bracket.
+    /// "(Yeah) back to me" isn't one: the main voice sings after the bracket. Brackets inside the outer one stay:
+    /// they are that voice's own adlibs, as in "(I know the way you go (go))".
     private static func otherVoices(_ lines: [LyricLine]) -> [LyricLine] {
         var openFor = 0  // lines a bracket still open may cover; a few at most, in case it never closes
         var voiced: [LyricLine] = lines.map { line in
@@ -227,11 +237,34 @@ enum LRCParser {
             let other = inside || (text.hasPrefix("(") && !outside) || (strayClose && !text.contains("("))
             openFor = !other || depth == 0 ? 0 : (inside ? openFor - 1 : 8)
             guard other else { return line }
+            var level = inside ? 1 : 0
+            func withoutOuter(_ text: String) -> String {
+                text.filter { character in
+                    if character == "(" {
+                        level += 1
+                        return level > 1
+                    }
+                    guard character == ")" else { return true }
+                    level = max(0, level - 1)
+                    return level > 0
+                }
+            }
             func plain(_ text: String) -> String { text.filter { $0 != "(" && $0 != ")" } }
             var voice = line
-            voice.text = capitalized(plain(text).trimmingCharacters(in: .whitespaces))
-            voice.words = line.words.map { LyricWord(text: plain($0.text), start: $0.start, end: $0.end) }
-                .filter { !isBlank(Substring($0.text)) }
+            voice.text = withoutOuter(text)
+            level = inside ? 1 : 0
+            voice.words = line.words.map { LyricWord(text: withoutOuter($0.text), start: $0.start, end: $0.end) }
+            var nested = 0
+            let hasMain = voice.text.contains { character in
+                nested += character == "(" ? 1 : character == ")" ? -1 : 0
+                return nested == 0 && (character.isLetter || character.isNumber)
+            }
+            if !hasMain || nested != 0 {  // all of it is in more brackets, or they don't match
+                voice.text = plain(voice.text)
+                voice.words = voice.words.map { LyricWord(text: plain($0.text), start: $0.start, end: $0.end) }
+            }
+            voice.text = capitalized(voice.text.trimmingCharacters(in: .whitespaces))
+            voice.words = voice.words.filter { !isBlank(Substring($0.text)) }
             if let first = voice.words.first { voice.words[0].text = capitalized(first.text) }
             voice.otherVoice = true
             return voice

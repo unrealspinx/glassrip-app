@@ -218,6 +218,7 @@ final class Player {
         UserDefaults.standard.set(rounded, forKey: Self.speedKey)
         player.defaultRate = Float(rounded)
         if isPlaying { player.rate = Float(rounded) }  // setting the rate while paused would start playback
+        Diagnostics.log("speed \(rounded)")
         publish()
     }
 
@@ -267,6 +268,18 @@ final class Player {
             stop()
         }
     }
+
+    #if DEBUG
+    /// Screenshot workflow: how far the song's own clock, which the lyrics follow, moves in ten seconds.
+    func logClock(at speed: Double) async {
+        setSpeed(speed)
+        while !isPlaying || isBuffering || currentTime < 0.5 { try? await Task.sleep(for: .milliseconds(100)) }
+        let song = liveTime, wall = Date()
+        try? await Task.sleep(for: .seconds(10))
+        let moved = liveTime - song, passed = Date().timeIntervalSince(wall)
+        Diagnostics.log(String(format: "clock: speed %.2f, the song moved %.2f s in %.2f s, ratio %.3f", speed, moved, passed, moved / passed))
+    }
+    #endif
 
     // MARK: Item state
 

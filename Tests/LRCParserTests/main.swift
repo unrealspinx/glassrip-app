@@ -156,6 +156,23 @@ check(inner[1].background.map(\.text) == ["Hey ", "What? ", "No ", "way"], "adli
 check(inner.allSatisfy { LRCParser.times(of: $0.text.components(separatedBy: " "), in: $0.words) != nil || $0.words.isEmpty },
       "the text and its words have the same letters")
 
+// Brackets inside another voice's brackets are that voice's adlibs, and a comma on both sides of a bracket stays one.
+let nested = LRCParser.display(LRCParser.parse("""
+[00:01.00]<00:01.000>(I <00:01.200>know <00:01.400>the <00:01.600>way <00:01.800>you <00:02.000>go <00:02.400>(Go))<00:03.000>
+[00:04.00]<00:04.000>((Again))<00:05.000>
+[00:06.00]<00:06.000>Take <00:06.200>an <00:06.400>hour, <00:06.600>(I <00:06.800>said <00:07.000>wait, <00:07.200>ha), <00:07.400>yeah<00:08.000>
+[00:09.00](One line (one)
+[00:10.00]And the next (two))
+[00:12.00]Leave it there, (now). Good
+"""))
+check(nested.map(\.text) == ["I know the way you go", "Again", "Take an hour, yeah", "One line one", "And the next", "Leave it there. Good"],
+      "nested brackets: \(nested.map(\.text))")
+check(nested.map(\.backgroundText) == ["Go", "", "I said wait, ha", "", "Two", "Now"], "nested adlibs: \(nested.map(\.backgroundText))")
+check(nested.map(\.otherVoice) == [true, true, false, true, true, false], "nested voices: \(nested.map(\.otherVoice))")
+check(nested[0].words.map(\.text) == ["I ", "know ", "the ", "way ", "you ", "go "] && nested[0].background.map(\.text) == ["Go"]
+      && close(nested[0].background[0].start, 2.4), "a nested adlib keeps its time: \(nested[0])")
+check(nested[2].words.map(\.text) == ["Take ", "an ", "hour, ", "yeah"], "one comma around a bracket: \(nested[2].words.map(\.text))")
+
 // A word repeated after hyphens wraps there, and a very long word between syllables.
 func syllables(_ texts: [String]) -> [LyricWord] {
     texts.enumerated().map { LyricWord(text: $0.element, start: Double($0.offset), end: Double($0.offset) + 1) }

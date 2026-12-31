@@ -1,0 +1,105 @@
+"""Invented songs with drawn covers for the simulator screenshots (macOS: uses afconvert and sips).
+
+Usage: python3 ci/fixtures.py path/to/Documents
+"""
+import json, math, struct, subprocess, sys, tempfile, time, wave, zlib
+from pathlib import Path
+
+SIZE = 600
+
+
+def png(path, color):
+    rows = bytearray()
+    for y in range(SIZE):
+        rows.append(0)
+        for x in range(SIZE):
+            rows += bytes(color(x / SIZE, y / SIZE))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", SIZE, SIZE, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+def stripes(x, y):
+    """Colours along the bottom, with a sun above."""
+    if (x - .5) ** 2 + (y - .4) ** 2 < .05:
+        return 250, 210, 70
+    bands = [(214, 73, 51), (240, 160, 60), (60, 140, 90), (40, 90, 170), (230, 120, 160)]
+    return bands[int(x * 9 + math.sin(y * 9)) % 5] if y > .55 else (110, 170, 220)
+
+
+def white(x, y):
+    """Black lettering on white, and a dark label in the corner."""
+    if x > .84 and .9 < y < .975:
+        return 20, 20, 20
+    return (0, 0, 0) if .4 < y < .55 and int(x * 14) % 2 and .1 < x < .9 else (255, 255, 255)
+
+
+def dark(x, y):
+    """Nearly black, not quite."""
+    return (170, 175, 180) if (x - .45) ** 2 + (y - .4) ** 2 < .04 else (12, 11, 13)
+
+
+COVERS = {"stripes": stripes, "white": white, "dark": dark}
+
+
+def covers(folder):
+    made = {}
+    for name, color in COVERS.items():
+        source = folder / f"{name}.png"
+        png(source, color)
+        made[name] = folder / f"{name}.jpg"
+        subprocess.run(["sips", "-s", "format", "jpeg", str(source), "--out", str(made[name])], check=True, stdout=subprocess.DEVNULL)
+    return made
+
+
+LINES = [("Invented words drift over", "the harbor", True), ("Every window holds a light", "", False),
+         ("Glass and water once again", "glass and water", False), ("Counting seconds with the tide", "", False),
+         ("Last line of a made-up verse", "made up", True), ("Around and round it goes", "", False)]
+
+
+def lyrics():
+    """Word times, with a second voice in brackets whose adlib is in brackets too."""
+    out, at = ["[ti:Sample]"], 1.0
+    stamp = lambda t: f"{int(t // 60):02d}:{t % 60:06.3f}"
+    for number in range(5):
+        for text, adlib, other in LINES:
+            words = text.split()
+            line, t = f"[{stamp(at)}]", at
+            for index, word in enumerate(words):
+                line += f"<{stamp(t)}>{'(' if other and index == 0 else ''}{word} "
+                t += .45
+            if adlib:
+                line += f"<{stamp(t)}>({adlib}){')' if other else ''}<{stamp(t + .8)}>"
+            else:
+                line = line.rstrip() + f"{')' if other else ''}<{stamp(t)}>"
+            out.append(line)
+            at += 4
+    return "\n".join(out)
+
+
+def main():
+    docs = Path(sys.argv[1])
+    docs.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp())
+    wav = tmp / "tone.wav"
+    second = b"".join(struct.pack("<h", int(2500 * math.sin(i / 22050 * 2 * math.pi * 220))) for i in range(22050))
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
+        w.writeframes(second * 120)
+    made = covers(tmp)
+    for title, cover, clip in (("Night Shift", "dark", False), ("White Room", "white", False),
+                               ("Moving Tide", "stripes", True), ("Color Field", "stripes", False)):
+        audio = docs / f"Sample Artist - {title}.m4a"
+        subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(wav), str(audio)], check=True)
+        Path(f"{audio}.jpg").write_bytes(made[cover].read_bytes())
+        Path(f"{audio}.lrc").write_text(lyrics(), encoding="utf-8")
+        if clip:
+            Path(f"{audio}.motion.mp4").write_bytes(Path(__file__).with_name("motion.mp4").read_bytes())
+        Path(f"{audio}.json").write_text(json.dumps({
+            "title": title, "artists": ["Sample Artist"], "album": "Screenshot Sessions", "albumArtist": "Sample Artist",
+            "duration": 120, "explicit": cover == "white", "syncedLyricsSource": "lrc.red", "wordSync": True}), encoding="utf-8")
+        time.sleep(1.1)  # the newest comes first in the library
+
+
+if __name__ == "__main__":
+    main()

@@ -15,6 +15,7 @@ struct ContentView: View {
     @State private var tab = AppTab.home
     @State private var query = ""
     @State private var showSettings = false
+    @State private var previewEqualizer = false  // screenshot workflow
     @State private var showPlayer = false
     @State private var openPanel = NowPlayingView.Panel.artwork
     @State private var openSpeed = false
@@ -43,6 +44,10 @@ struct ContentView: View {
         .environment(\.openPage, OpenPage { openMusicPage($0) })
         .modifier(PlayerAccessory(model: model) { openPlayer(.artwork) })
         .modifier(FailureAnnouncements(model: model))
+        .modifier(RestartAlert(model: model, isActive: !showSettings && !showPlayer))
+        #if DEBUG
+        .sheet(isPresented: $previewEqualizer) { NavigationStack { EqualizerView() } }
+        #endif
         .sheet(isPresented: $showSettings) {
             SettingsView(model: model, server: $server, token: $token, onlineAddress: $onlineAddress, onlineKey: $onlineKey)
         }
@@ -162,6 +167,22 @@ struct ContentView: View {
             openPlayer(.artwork)
         }
         if defaults.bool(forKey: "previewSettings") { showSettings = true }
+        if defaults.bool(forKey: "previewRestart") {
+            showSettings = true
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                await model.restartServer()
+            }
+        }
+        if let name = defaults.string(forKey: "previewPage") {
+            openMusicPage(name == "artist" ? .artist(name: "Sample Artist", id: "UCstub", song: nil)
+                          : .album(title: name, artist: "Sample Artist", id: "MPREstub", song: nil, duration: nil))
+        }
+        #if DEBUG
+        if defaults.bool(forKey: "previewEqualizer") { previewEqualizer = true }
+        let clock = defaults.double(forKey: "previewClock")
+        if clock > 0 { Task { await model.player.logClock(at: clock) } }
+        #endif
         if defaults.bool(forKey: "previewError") {
             tab = .search
             model.showNotice(Notice(kind: .error, message: "YouTube refused the audio download (HTTP 403), so this is a provider problem, not Spotify.",
