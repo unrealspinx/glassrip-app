@@ -453,7 +453,13 @@ struct NowPlayingView: View {
     private func loadCover(_ url: URL?) async {
         guard let url else { return coverStill = nil }
         let image = await Task.detached(priority: .userInitiated) { ArtworkView.read(url, pixels: 1300) }.value
-        if !Task.isCancelled { coverStill = image.map { MeltingStill($0) } }
+        guard !Task.isCancelled else { return }
+        coverStill = image.map { MeltingStill($0) }
+        guard let image, let track = player.current, track.artworkURL == url, track.info.explicit == true, let album = track.album,
+              let artist = track.info.albumArtist ?? track.info.artists?.first ?? track.artist,
+              let clean = await CleanCover.find(like: image, album: album, artist: artist, client: model.client),
+              !Task.isCancelled else { return }
+        coverStill = MeltingStill(image, clean: clean)
     }
 
     /// The clip can arrive shortly after a streamed song is saved, so keep looking for a few minutes.
@@ -995,8 +1001,11 @@ private struct LyricsPanel: View {
     @ViewBuilder
     private func source(_ kind: String, _ name: String?) -> some View {
         if let name {
-            Text("\(kind) from \(name)")
+            // lrc.red asks for a link back wherever its lyrics are shown.
+            (name == "lrc.red" ? Text("\(kind) from [lrc.red](https://lrc.red)") : Text("\(kind) from \(name)"))
                 .font(.caption)
+                .tint(.white)
+                .underline(name == "lrc.red")
                 .foregroundStyle(.white.opacity(0.65))
         }
     }

@@ -316,6 +316,13 @@ struct ServerClient {
                                  "duration": duration.map { String(format: "%.0f", $0) }])
     }
 
+    /// GET /album/cover: the clean edition's cover, or nil.
+    func cleanCover(album: String, artist: String) async -> Data? {
+        var get = request("album/cover", timeout: 15)
+        get.url = get.url?.appending(queryItems: [URLQueryItem(name: "album", value: album), URLQueryItem(name: "artist", value: artist)])
+        return try? await send(get)
+    }
+
     /// GET /album/motion: the album's Apple Music animated artwork, or nil when it has none or the computer
     /// can't be reached. Waits while the computer is still looking.
     func albumMotion(album: String, artist: String, single: String? = nil, duration: Double? = nil) async -> Data? {

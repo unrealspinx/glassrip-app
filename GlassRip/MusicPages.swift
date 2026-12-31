@@ -331,6 +331,37 @@ enum AlbumMotionCache {
     }
 }
 
+/// The cover of an album's clean edition, for the flow below an explicit one: its parental advisory label would
+/// turn into stripes. Kept in Caches.
+enum CleanCover {
+    static func find(like cover: UIImage, album: String, artist: String, client: ServerClient?) async -> UIImage? {
+        guard let file = AlbumMotionCache.url(album: album, artist: artist)?.deletingPathExtension().appendingPathExtension("clean.jpg") else { return nil }
+        var data = try? Data(contentsOf: file)
+        if data == nil, let client {
+            data = await client.cleanCover(album: album, artist: artist)
+            try? data?.write(to: file, options: .atomic)
+        }
+        guard let image = data.flatMap({ UIImage(data: $0) }), let one = small(cover), let other = small(image) else { return nil }
+        // The same picture except for a label: some clean editions have other art.
+        var different = 0
+        for at in stride(from: 0, to: one.count, by: 4)
+        where (0..<3).contains(where: { abs(Int(one[at + $0]) - Int(other[at + $0])) > 36 }) { different += 1 }
+        return Double(different) < Double(one.count / 4) * 0.12 ? image : nil
+    }
+
+    private static func small(_ image: UIImage) -> [UInt8]? {
+        let side = 32
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let source = image.cgImage,
+              let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return pixels
+    }
+}
+
 /// The colour behind a page: the average of the bottom of its cover, dark enough for white text.
 enum PageTint {
     static let fallback = Color(white: 0.11)

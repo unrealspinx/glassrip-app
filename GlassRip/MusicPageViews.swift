@@ -399,6 +399,9 @@ struct AlbumView: View {
         .task(id: page?.artwork) {
             guard let image = await PageImages.load(page?.artwork, client: model.client) else { return }
             show(image)
+            guard page?.explicit == true, let artist = artists.first?.name,
+                  let clean = await CleanCover.find(like: image, album: page?.title ?? title, artist: artist, client: model.client) else { return }
+            art = MeltingStill(image, clean: clean)
         }
         .task(id: page?.title) { await loadMotion() }
     }

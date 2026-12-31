@@ -1,15 +1,9 @@
 import AVFoundation
 import SwiftUI
 
-/// The colours along the bottom edge of a cover, flowing on below it: sharp at the cover, softer further down.
+/// The colours along the bottom edge of a cover, running straight down below it as stripes.
 enum ArtFlow {
     static let columns = 48
-    private static let rows = 32
-    /// Row by row, how far the colours have run into each other.
-    private static let kernels: [[Float]] = (0..<rows).map { row in
-        let spread = 0.6 + 16 * pow(Double(row) / Double(rows - 1), 0.55)
-        return (0...Int(3 * spread)).map { Float(exp(-Double($0 * $0) / (2 * spread * spread))) }
-    }
 
     /// The bottom edge of a picture, just above the last rows, which can hold a border.
     static func edge(of image: CGImage) -> [SIMD3<Float>]? {
@@ -57,20 +51,10 @@ enum ArtFlow {
     }
 
     static func image(from edge: [SIMD3<Float>]) -> CGImage? {
+        let rows = 2
         var pixels = [UInt8](repeating: 255, count: columns * rows * 4)
         for row in 0..<rows {
-            let kernel = kernels[row]
-            let vivid = 1 + 0.35 * min(1, Float(row) / Float(rows - 1) * 2)  // blended colours turn grey otherwise
-            for column in 0..<columns {
-                var sum = SIMD3<Float>(), weight: Float = 0
-                for offset in (1 - kernel.count)..<kernel.count {
-                    let share = kernel[abs(offset)]
-                    sum += share * edge[min(max(column + offset, 0), columns - 1)]
-                    weight += share
-                }
-                sum /= weight
-                let grey = SIMD3<Float>(repeating: (sum.x + sum.y + sum.z) / 3)
-                let color = (grey + (sum - grey) * vivid).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: 255))
+            for (column, color) in edge.enumerated() {
                 let at = (row * columns + column) * 4
                 pixels[at] = UInt8(color.x)
                 pixels[at + 1] = UInt8(color.y)
@@ -91,22 +75,16 @@ struct MeltingStill: Equatable {
     let flow: CGImage?
     /// How light its bottom edge is, 0 (black) to 1 (white).
     let light: Double
-    /// How mixed the edge's colours are, 0 to 1: many small ones are darkened more, or they would look like stripes.
-    let busy: Double
 
-    init(_ image: UIImage) {
+    /// `clean` is the same cover without a parental advisory label; only the flow comes from it.
+    init(_ image: UIImage, clean: UIImage? = nil) {
         self.image = image
-        guard let edge = image.cgImage.flatMap({ ArtFlow.edge(of: $0) }) else {
-            (flow, light, busy) = (nil, 1, 0)
+        guard let edge = (clean ?? image).cgImage.flatMap({ ArtFlow.edge(of: $0) }) else {
+            (flow, light) = (nil, 1)
             return
         }
         flow = ArtFlow.image(from: edge)
         light = edge.reduce(0.0) { $0 + 0.2126 * Double($1.x) + 0.7152 * Double($1.y) + 0.0722 * Double($1.z) } / Double(edge.count) / 255
-        var change = 0.0
-        for (one, next) in zip(edge, edge.dropFirst()) {
-            change += Double(abs(one.x - next.x) + abs(one.y - next.y) + abs(one.z - next.z)) / 3
-        }
-        busy = min(1, max(0, (change / Double(edge.count - 1) / 255 - 0.05) / 0.08))
     }
 
     /// The first frame of an animated cover.
@@ -183,10 +161,8 @@ struct MeltingArt: View {
 
     /// Dark enough for white text on any cover, and one gradient over cover and flow, so no edge shows.
     private func shade(end: CGFloat) -> some View {
-        let busy = still?.busy ?? 0
-        var base = max(0.15, 1 - 0.3 / max(still?.light ?? 0, 0.01))
-        base += (max(base, 0.8) - base) * busy
-        let far = max(base, endDarkness, 0.92 * busy)
+        let base = max(0.15, 1 - 0.3 / max(still?.light ?? 0, 0.01))
+        let far = max(base, endDarkness)
         return LinearGradient(stops: [.init(color: .clear, location: 0),
                                       .init(color: .clear, location: end * 0.5),
                                       .init(color: .black.opacity(base * 0.8), location: end * 0.85),
