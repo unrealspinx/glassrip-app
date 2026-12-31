@@ -41,6 +41,9 @@ shot 10-album-colors -previewPage "Color Field"
 shot 10b-album-colors-end -previewPage "Color Field" -previewScrollEnd YES
 shot 11-album-white -previewPage "White Room"
 shot 12-album-dark -previewPage "Night Shift"
+shot 12b-album-pulled -previewPage "Color Field" -previewPulled YES
+shot 12c-lyrics-dark -previewPlayName "$(song "Night Shift")" -previewPlayer lyrics -previewControls shown
+shot 13b-sources -previewSources YES
 shot 13-settings -previewSettings YES
 shot 14-equalizer -previewEqualizer YES
 launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 6; snap 15b-restarted

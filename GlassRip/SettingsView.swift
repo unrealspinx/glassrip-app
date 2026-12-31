@@ -156,14 +156,6 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Link("lrc.red", destination: URL(string: "https://lrc.red")!)
-                } header: {
-                    Text("Lyrics")
-                } footer: {
-                    Text("Some word-by-word lyrics come from this free site.")
-                }
-
-                Section {
                     LabeledContent("Saved on iPhone") {
                         Text(usage.map { "\($0.savedTracks) tracks · \($0.savedBytes.formatted(.byteCount(style: .file)))" } ?? "…")
                     }

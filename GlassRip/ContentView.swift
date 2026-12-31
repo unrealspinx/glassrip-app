@@ -16,6 +16,7 @@ struct ContentView: View {
     @State private var query = ""
     @State private var showSettings = false
     @State private var previewEqualizer = false  // screenshot workflow
+    @State private var previewSources = false
     @State private var showPlayer = false
     @State private var openPanel = NowPlayingView.Panel.artwork
     @State private var openSpeed = false
@@ -47,6 +48,7 @@ struct ContentView: View {
         .modifier(RestartAlert(model: model, isActive: !showSettings && !showPlayer))
         #if DEBUG
         .sheet(isPresented: $previewEqualizer) { NavigationStack { EqualizerView() } }
+        .sheet(isPresented: $previewSources) { NavigationStack { SourcesView(model: model) } }
         #endif
         .sheet(isPresented: $showSettings) {
             SettingsView(model: model, server: $server, token: $token, onlineAddress: $onlineAddress, onlineKey: $onlineKey)
@@ -179,6 +181,7 @@ struct ContentView: View {
                           : .album(title: name, artist: "Sample Artist", id: "MPREstub", song: nil, duration: nil))
         }
         #if DEBUG
+        previewSources = defaults.bool(forKey: "previewSources")
         if defaults.bool(forKey: "previewEqualizer") {
             Equalizer.shared.isOn = true
             Equalizer.shared.gains = Equalizer.Preset.rock.gains

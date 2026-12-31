@@ -394,6 +394,8 @@ struct AlbumView: View {
             }
             #if DEBUG
             .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
+            // As a page pulled down looks: what lies above the cover.
+            .contentMargins(.top, UserDefaults.standard.bool(forKey: "previewPulled") ? 220 : 0, for: .scrollContent)
             #endif
             .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
             .scrollEdgeEffectHidden(true, for: .top)  // and nothing blurs it while scrolling
@@ -461,7 +463,7 @@ struct AlbumView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 20)
-            .padding(.top, -52)  // the text sits on the end of the cover's fade
+            .padding(.top, 12)  // below the cover: nothing lies over it
         }
     }
 
@@ -605,19 +607,38 @@ struct AlbumView: View {
                 .foregroundStyle(.ink.opacity(0.6))
                 .padding()
         } else if !all.isEmpty {
-            Text(summary(all))
-                .font(.footnote)
-                .foregroundStyle(.ink.opacity(0.6))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
+            VStack(alignment: .leading, spacing: 2) {
+                if let date = released { Text(date) }
+                Text(summary(all))
+                // Apple's mark for the master, only once a lossless copy of one of these songs was actually had.
+                if page?.digitalMaster == true, all.contains(where: { $0.saved?.info.audioQuality?.losslessBadge != nil }) {
+                    Text("Apple Digital Master")
+                }
+                if let copyright = page?.copyright, !copyright.isEmpty { Text(copyright) }
+            }
+            .font(.footnote)
+            .foregroundStyle(.ink.opacity(0.6))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
         }
+    }
+
+    /// "February 14, 2025". The day Apple gives, whatever the phone's time zone.
+    private var released: String? {
+        guard let text = page?.released, let date = try? Date(text, strategy: .iso8601.year().month().day()) else { return nil }
+        return date.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))
     }
 
     private func summary(_ all: [PageSong]) -> String {
         var parts = [plural(all.count, "song")]
         let length = page?.duration ?? all.compactMap(\.duration).reduce(0, +)
-        if length > 0 { parts.append("\(Int((length / 60).rounded())) min") }
-        return parts.joined(separator: " · ")
+        let minutes = Int((length / 60).rounded())
+        if minutes >= 60 {
+            parts.append(plural(minutes / 60, "hour") + (minutes % 60 > 0 ? " " + plural(minutes % 60, "minute") : ""))
+        } else if minutes > 0 {
+            parts.append(plural(minutes, "minute"))
+        }
+        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -714,10 +735,11 @@ struct AlbumView: View {
         guard !reduceMotion, page != nil, !isPlaylist, let by = artists.first?.name,
               let file = AlbumMotionCache.url(album: name, artist: by) else { return }
         if !Library.exists(file) {
-            // A single without an animated cover from Apple gets its song's Spotify canvas.
-            let single = page?.tracks?.count == 1 && page?.missing?.isEmpty != false ? page?.tracks?.first : nil
+            // Without an animated cover from Apple, the Spotify canvas of one of its songs stands in.
+            let tracks = page?.tracks ?? []
             guard let client = model.client,
-                  let clip = await client.albumMotion(album: name, artist: by, single: single?.title, duration: single?.duration),
+                  let clip = await client.albumMotion(album: name, artist: by, songs: tracks.prefix(8).map(\.title),
+                                                      duration: tracks.count == 1 ? tracks.first?.duration : nil),
                   !Task.isCancelled,
                   (try? clip.write(to: file, options: .atomic)) != nil else { return }
         }

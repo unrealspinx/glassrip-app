@@ -342,11 +342,11 @@ struct ServerClient {
 
     /// GET /album/motion: the album's Apple Music animated artwork, or nil when it has none or the computer
     /// can't be reached. Waits while the computer is still looking.
-    func albumMotion(album: String, artist: String, single: String? = nil, duration: Double? = nil) async -> Data? {
+    func albumMotion(album: String, artist: String, songs: [String] = [], duration: Double? = nil) async -> Data? {
         for _ in 0..<40 {
             var get = request("album/motion", timeout: 20)
             var items = [URLQueryItem(name: "album", value: album), URLQueryItem(name: "artist", value: artist)]
-            if let single { items.append(URLQueryItem(name: "single", value: single)) }
+            items += songs.map { URLQueryItem(name: "single", value: $0) }
             if let duration { items.append(URLQueryItem(name: "duration", value: String(duration))) }
             get.url = get.url?.appending(queryItems: items)
             guard let (data, response) = try? await URLSession.shared.data(for: get),
@@ -382,6 +382,11 @@ struct ServerClient {
         body["name"] = name
         body["enabled"] = enabled
         return try await changeSources("sources/update", body)
+    }
+
+    /// The order the computer asks the sources in.
+    func orderSources(_ ids: [String]) async throws -> SourceList {
+        try await changeSources("sources/order", ["ids": ids])
     }
 
     func setSourceMode(_ mode: String) async throws -> SourceList {

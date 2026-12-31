@@ -16,6 +16,34 @@ struct SourcesView: View {
                 Section { NoticeView(notice: problem) }
             }
             if let list {
+                if list.sources.count > 1 {
+                    Section {
+                        ForEach(list.sources) { source in
+                            let place = (list.sources.firstIndex(of: source) ?? 0) + 1
+                            HStack {
+                                Text("\(place). \(source.name)")
+                                    .foregroundStyle(source.enabled ? .primary : .secondary)
+                                Spacer()
+                                Image(systemName: "line.3.horizontal")
+                                    .foregroundStyle(.tertiary)
+                                    .accessibilityHidden(true)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityAction(named: "Move up") { move(source, to: place - 2) }
+                            .accessibilityAction(named: "Move down") { move(source, to: place) }
+                        }
+                        .onMove { from, to in
+                            var ids = list.sources.map(\.id)
+                            ids.move(fromOffsets: from, toOffset: to)
+                            order(ids)
+                        }
+                    } header: {
+                        Text("Priority")
+                    } footer: {
+                        Text("Touch and hold a source, then drag it. Your computer asks them from the top down and moves on when one doesn't have the song or fails. A file in your music folder still comes first.")
+                    }
+                }
+
                 ForEach(list.sources) { source in
                     SourceSection(source: source, isBusy: isBusy,
                                   rename: { name in change { try await $0.updateSource(source.id, name: name) } },
@@ -65,6 +93,20 @@ struct SourcesView: View {
         } message: { _ in
             Text("The computer forgets its URL. Audio it already prepared from it is kept, and songs saved on this iPhone stay.")
         }
+    }
+
+    private func move(_ source: AudioSource, to index: Int) {
+        var ids = list?.sources.map(\.id) ?? []
+        guard ids.indices.contains(index), let from = ids.firstIndex(of: source.id) else { return }
+        ids.swapAt(from, index)
+        order(ids)
+    }
+
+    /// Shows the new order at once; the computer's answer then says how it really is.
+    private func order(_ ids: [String]) {
+        guard !isBusy else { return }
+        list?.sources.sort { (ids.firstIndex(of: $0.id) ?? 0) < (ids.firstIndex(of: $1.id) ?? 0) }
+        change(reloadOnFailure: true) { try await $0.orderSources(ids) }
     }
 
     private func reload() async {

@@ -1,14 +1,15 @@
 import AVFoundation
 import SwiftUI
 
-/// The colours along the bottom edge of a cover, running straight down below it as stripes.
+/// The colours along an edge of a cover, running straight on past it as stripes.
 enum ArtFlow {
-    static let columns = 48
+    static let columns = 96
 
-    /// The bottom edge of a picture, just above the last rows, which can hold a border.
-    static func edge(of image: CGImage) -> [SIMD3<Float>]? {
+    /// The bottom or top edge of a picture, just inside the outermost rows, which can hold a border.
+    static func edge(of image: CGImage, top: Bool = false) -> [SIMD3<Float>]? {
         let height = CGFloat(image.height)
-        let strip = CGRect(x: 0, y: (height * 0.97).rounded(.down), width: CGFloat(image.width), height: max(1, (height * 0.025).rounded()))
+        let strip = CGRect(x: 0, y: (height * (top ? 0.005 : 0.983)).rounded(.down), width: CGFloat(image.width),
+                           height: max(1, (height * 0.012).rounded()))
         guard let source = image.cropping(to: strip) else { return nil }
         var pixels = [UInt8](repeating: 0, count: columns * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
@@ -63,7 +64,7 @@ enum ArtFlow {
         }
         guard fits.filter({ $0 }).count * 4 >= edge.count * 3 else { return edge }
         return edge.indices.map { column in  // and the columns beside it, which have a little of it
-            let near = max(0, column - 1)...min(edge.count - 1, column + 1)
+            let near = max(0, column - 2)...min(edge.count - 1, column + 2)
             return fits[near].allSatisfy { $0 } ? edge[column] : common
         }
     }
@@ -73,11 +74,16 @@ enum ArtFlow {
     }
 
     /// How soft the stripes are at the end, in columns: more of it turned a cover of many colours into plain brown.
-    private static let softest: Float = 3.5
+    private static let softest: Float = 7
 
     /// Stripes as sharp as the cover where they start, softer the further down they get.
     static func image(from edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
         picture((0..<rows).map { softened(edge, by: softest * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
+    }
+
+    /// The same above the cover: sharp at the bottom, where it starts, and softer going up.
+    static func above(_ edge: [SIMD3<Float>], rows: Int = 32) -> CGImage? {
+        picture((0..<rows).reversed().map { softened(edge, by: softest * pow(Float($0) / Float(max(rows - 1, 1)), 1.6)) })
     }
 
     /// Only the last row of `image`: what the flow has become at its end.
@@ -138,6 +144,8 @@ enum ArtFlow {
 struct MeltingStill: Equatable {
     let image: UIImage
     let flow: CGImage?
+    /// The top edge's colours, which go on above a page pulled down.
+    let top: CGImage?
     /// The flow's colours where it ends, for the rest of a long page.
     let end: CGImage?
     /// A white cover, with a white bottom edge: the text over it is black.
@@ -149,9 +157,10 @@ struct MeltingStill: Equatable {
     init(_ image: UIImage, clean: UIImage? = nil) {
         self.image = image
         guard let picture = (clean ?? image).cgImage, let edge = ArtFlow.edge(of: picture) else {
-            (flow, end, isLight, shade) = (nil, nil, false, 0.4)
+            (flow, top, end, isLight, shade) = (nil, nil, nil, false, 0.4)
             return
         }
+        top = ArtFlow.edge(of: picture, top: true).flatMap { ArtFlow.above($0) }
         flow = ArtFlow.image(from: edge)
         end = ArtFlow.end(of: edge)
         let lights = edge.map { ArtFlow.light($0) }.sorted()
@@ -193,8 +202,10 @@ struct MeltingArt: View {
     /// How far the flow goes below the cover, in widths. Nil fills the whole view.
     var fall: CGFloat?
 
-    /// Where the flow starts to replace the cover, in heights of the cover.
-    static let seam: CGFloat = 0.86
+    /// Where the flow starts, in heights of the cover: right at its end, so the cover is shown whole.
+    static let seam: CGFloat = 1
+    /// How far the colours go above a page that is pulled down: more than it can be pulled.
+    private static let rise: CGFloat = 1200
 
     var body: some View {
         GeometryReader { geometry in
@@ -218,9 +229,6 @@ struct MeltingArt: View {
                             .resizable()
                             .interpolation(.high)
                             .frame(width: width, height: length)
-                            .mask {
-                                LinearGradient(stops: Self.fade(over: cover * (1 - Self.seam) / length), startPoint: .top, endPoint: .bottom)
-                            }
                             .offset(y: cover * Self.seam)
                     }
                 } else {
@@ -229,27 +237,30 @@ struct MeltingArt: View {
                         .foregroundStyle(.ink.opacity(0.3))
                         .frame(width: width, height: cover)
                 }
-                if let shade = still?.shade, shade > 0 { darkening(shade, by: min(1, cover / max(height, 1))) }
+                if let shade = still?.shade, shade > 0 { darkening(shade, from: cover / max(height, 1), width / max(height, 1)) }
             }
             .frame(width: width, height: height, alignment: .top)
             .clipped()
+            .overlay(alignment: .top) {
+                if fall != nil, let top = still?.top {
+                    Image(decorative: top, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: width, height: Self.rise)
+                        .offset(y: -Self.rise)
+                }
+            }
         }
         .accessibilityHidden(true)
     }
 
-    private static func fade(over part: CGFloat) -> [Gradient.Stop] {
-        let part = min(part, 1)
-        return [.init(color: .clear, location: 0), .init(color: .black.opacity(0.16), location: part * 0.25),
-                .init(color: .black.opacity(0.5), location: part * 0.5), .init(color: .black.opacity(0.84), location: part * 0.75),
-                .init(color: .black, location: part)]
-    }
-
-    /// One soft gradient from the middle of the cover to its end, even from there on, so no band shows.
-    private func darkening(_ shade: Double, by end: CGFloat) -> some View {
+    /// One soft gradient below the cover, even from there on, so no band shows. The cover itself isn't darkened.
+    /// `end` is where the cover ends and `width` how wide it is, both in heights of the view.
+    private func darkening(_ shade: Double, from end: CGFloat, _ width: CGFloat) -> some View {
         let steps: [Double] = [0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1]
         return LinearGradient(stops: steps.map { step -> Gradient.Stop in
             let eased = step * step * (3 - 2 * step)
-            return Gradient.Stop(color: .black.opacity(shade * eased), location: end * (0.5 + 0.5 * step))
+            return Gradient.Stop(color: .black.opacity(shade * eased), location: min(1, end + width * 0.18 * step))
         }, startPoint: .top, endPoint: .bottom)
     }
 }

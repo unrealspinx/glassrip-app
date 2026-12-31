@@ -621,24 +621,27 @@ private struct ArtworkBackdrop: View {
     /// The cover shrunk to three by three colors, from the top left.
     private nonisolated static func palette(_ url: URL, light: Bool) -> [Color]? {
         guard let image = ArtworkView.read(url, pixels: 48)?.cgImage else { return nil }
-        var pixels = [UInt8](repeating: 0, count: 36)
+        // Twelve columns, of which the outer two and a middle one are used: the sides keep the cover's own edges.
+        var pixels = [UInt8](repeating: 0, count: 144)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(data: buffer.baseAddress, width: 3, height: 3, bitsPerComponent: 8, bytesPerRow: 12,
+            guard let context = CGContext(data: buffer.baseAddress, width: 12, height: 3, bitsPerComponent: 8, bytesPerRow: 48,
                                           space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: 3, height: 3))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 12, height: 3))
             return true
         }
         guard drawn else { return nil }
         return (0..<9).map { index -> Color in
-            let start = index * 4
+            let start = ((index / 3) * 12 + [0, 5, 11][index % 3]) * 4
             var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
             UIColor(red: CGFloat(pixels[start]) / 255, green: CGFloat(pixels[start + 1]) / 255,
                     blue: CGFloat(pixels[start + 2]) / 255, alpha: 1)
                 .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
             if light { return Color(hue: hue, saturation: min(saturation, 0.3), brightness: max(brightness, 0.95)) }
-            return Color(hue: hue, saturation: min(saturation, 0.75), brightness: min(max(brightness * 0.6, 0.14), 0.36))
+            // Black stays black: nothing is lifted. Greys are darkened further, or they wash the screen out.
+            let dim = brightness * (saturation < 0.15 ? 0.3 : 0.6)
+            return Color(hue: hue, saturation: min(saturation, 0.75), brightness: min(dim, 0.36))
         }
     }
 }
@@ -1088,7 +1091,8 @@ private struct SyncedLyrics: View {
         let distance = stillSung.contains(line.id) ? 0 : abs(line.id - (index ?? -1))
         let phase: LyricLineView.Phase = distance == 0 ? .current : line.id < (index ?? -1) ? .past : .upcoming
         return LyricLineView(line: line, phase: phase, dimmed: dimmed(distance), words: readings?[line.text],
-                             translation: translations[line.text], rightToLeft: rightToLeft, player: player)
+                             translation: translations[LyricsTranslations.lineKey(line)] ?? translations[line.text],
+                             rightToLeft: rightToLeft, player: player)
             .blur(radius: blur(distance))
             .contentShape(Rectangle())
             .onTapGesture { player.seek(to: line.time) }

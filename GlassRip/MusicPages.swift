@@ -100,6 +100,10 @@ struct AlbumPage: Decodable {
     /// Songs that can't be played, listed in grey.
     var missing: [MissingSong]?
     var share: String?
+    /// "2025-02-14", the label's copyright line, and Apple's own flag for the master, as Apple's catalogue has them.
+    var released: String?
+    var copyright: String?
+    var digitalMaster: Bool?
 }
 
 struct MissingSong: Decodable, Hashable {
@@ -328,7 +332,36 @@ enum PageImages {
             ink += Double(pixels[at + 3])
         }
         guard ink > 0, ink < Double(side * side) * 255 * 0.9 else { return nil }  // no clear background: not a logo
-        return light / ink < 0.4 ? image.withTintColor(.white, renderingMode: .alwaysOriginal) : image
+        let tight = trimmed(image)
+        return light / ink < 0.4 ? tight.withTintColor(.white, renderingMode: .alwaysOriginal) : tight
+    }
+
+    /// The picture without the empty room around it, so a logo starts where the text below it does.
+    private static func trimmed(_ image: UIImage) -> UIImage {
+        guard let source = image.cgImage else { return image }
+        let width = source.width, height = source.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return image }
+        var left = width, right = -1, top = height, bottom = -1
+        for y in 0..<height {
+            for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 24 {
+                left = min(left, x)
+                right = max(right, x)
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        guard right >= left, bottom >= top,
+              let part = source.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1))
+        else { return image }
+        return UIImage(cgImage: part, scale: image.scale, orientation: image.imageOrientation)
     }
 
     static func local(_ url: URL?) -> UIImage? {

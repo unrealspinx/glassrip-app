@@ -36,7 +36,7 @@ enum LRCParser {
         var entries: [(time: TimeInterval, order: Int, text: String, words: [LyricWord])] = []
 
         for rawLine in text.components(separatedBy: .newlines) {
-            var rest = Substring(ordinaryBrackets(rawLine).trimmingCharacters(in: .whitespaces))
+            var rest = Substring(ordinaryBrackets(unslashed(rawLine)).trimmingCharacters(in: .whitespaces))
             var times: [TimeInterval] = []
             while rest.hasPrefix("["), let close = rest.firstIndex(of: "]") {
                 let tag = rest[rest.index(after: rest.startIndex)..<close]
@@ -67,6 +67,11 @@ enum LRCParser {
         return sorted.enumerated().map {
             LyricLine(id: $0.offset, time: $0.element.time, text: $0.element.text, words: $0.element.words)
         }
+    }
+
+    /// Without the backslashes some sources leave before quotes, as in "I\\'m".
+    static func unslashed(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\\+(?=['"’])"#, with: "", options: .regularExpression)
     }
 
     // MARK: Display

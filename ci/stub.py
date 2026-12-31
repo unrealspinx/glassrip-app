@@ -54,12 +54,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, answer)
         if path == "/artist":
             return self.json(200, {"id": "UCstub", "name": "Sample Artist", "cover": "art/stripes", "songs": SONGS[:5], "albums": ALBUMS,
+                                   "logo": "art/logo",
                                    "bio": "Sample Artist is an invented singer who appears only in these screenshots. " * 4})
         if path == "/album":
             title = {"White": "white", "Night": "dark"}.get(next((w for w in ("White", "Night") if w in self.path), ""), "stripes")
             return self.json(200, {"id": "MPREstub", "title": "Screenshot Sessions", "kind": "Album", "year": "2026",
                                    "artists": [{"name": "Sample Artist"}], "artwork": f"art/{title}", "tracks": SONGS,
+                                   "released": "2026-02-13", "copyright": "\u2117 2026 Invented Records", "digitalMaster": True,
                                    "about": "Screenshot Sessions is an invented album. It has twelve songs that nobody has recorded, and a drawn cover."})
+        if path == "/sources":
+            return self.json(200, {"mode": "fast", "sources": [
+                {"id": name, "name": name, "role": "audio-resolver", "address": "example.test", "enabled": on}
+                for name, on in (("First Source", True), ("Second Source", True), ("Third Source", False))]})
+        if path == "/art/logo":
+            return self.reply(200, "image/png", (covers / "logo.png").read_bytes())
         if path.startswith("/art/"):
             picture = covers / f"{path.rpartition('/')[2]}.jpg"
             if picture.exists():

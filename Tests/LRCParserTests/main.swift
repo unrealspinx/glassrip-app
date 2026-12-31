@@ -210,6 +210,10 @@ check(LRCParser.isPartLabel("Hook: Singer") && LRCParser.isPartLabel("Outro (Sin
       && !LRCParser.isPartLabel("Pre-Chorus 2: sing") && !LRCParser.isPartLabel("Hook - line and sinker")
       && LRCParser.isPartLabel("[Hook: Name]") && LRCParser.isPartLabel("Chorus:"), "part labels")
 
+// Backslashes a source leaves before quotes aren't part of the words.
+let slashed = LRCParser.parse(#"[00:01.00]<00:01.000>I\'m <00:01.500>here<00:02.000>"#)
+check(slashed[0].text == "I'm here" && slashed[0].words.first?.text == "I'm ", "stray backslashes: \(slashed)")
+
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")
     exit(1)

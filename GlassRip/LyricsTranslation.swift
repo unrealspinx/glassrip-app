@@ -301,6 +301,9 @@ enum LyricsTranslations {
     static func cached(_ key: String) -> [String: String]? { cache[key] }
     static func store(_ translations: [String: String], for key: String) { cache[key] = translations }
 
+    /// A line's own key: two lines with the same words can have different parts of a sentence's meaning.
+    static func lineKey(_ line: LyricLine) -> String { "\(Int((line.time * 1000).rounded()))\u{1}\(line.text)" }
+
     /// The translation that came with the lyrics, when there is one in the phone's language: each line's text and
     /// its meaning, matched by the lines' times. A line shown in two parts has its meaning under the last one.
     static func written(_ all: [String: String]?, for lines: [LyricLine]) -> [String: String] {
@@ -320,7 +323,7 @@ enum LyricsTranslations {
                     .trimmingCharacters(in: .whitespaces)
                 if main.contains(where: \.isLetter) { meaning = main }
             }
-            if !meaning.isEmpty, meaning.caseInsensitiveCompare(line.text) != .orderedSame { found[line.text] = meaning }
+            if !meaning.isEmpty, meaning.caseInsensitiveCompare(line.text) != .orderedSame { found[lineKey(line)] = meaning }
         }
         return found
     }

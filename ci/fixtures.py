@@ -42,7 +42,22 @@ def dark(x, y):
 COVERS = {"stripes": stripes, "white": white, "dark": dark}
 
 
+def logo(path):
+    """Block letters on nothing, with a wide empty margin around them, as some artists' logos have."""
+    width, height = 640, 240
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            ink = 190 <= x < 450 and 60 <= y < 180 and ((x - 190) // 52) % 2 == 0
+            rows += bytes((255, 255, 255, 255 if ink else 0))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
 def covers(folder):
+    logo(folder / "logo.png")
     made = {}
     for name, color in COVERS.items():
         source = folder / f"{name}.png"
