@@ -24,6 +24,8 @@ struct TrackInfo: Codable, Hashable {
     var syncedLyricsSource: String?
     /// The synced lyrics have a time for every word. Nil if the computer hasn't looked for word times yet.
     var wordSync: Bool?
+    /// The lyrics' meaning as people wrote it, by language ("en-US"): an LRC with each line's own time.
+    var translations: [String: String]?
     var instrumental: Bool?
     var trackKey: String?
     var dateAdded: Date?
@@ -58,6 +60,7 @@ extension TrackInfo {
         lyricsSource = try? c.decodeIfPresent(String.self, forKey: .lyricsSource)
         syncedLyricsSource = try? c.decodeIfPresent(String.self, forKey: .syncedLyricsSource)
         wordSync = try? c.decodeIfPresent(Bool.self, forKey: .wordSync)
+        translations = try? c.decodeIfPresent([String: String].self, forKey: .translations)
         instrumental = try? c.decodeIfPresent(Bool.self, forKey: .instrumental)
         trackKey = try? c.decodeIfPresent(String.self, forKey: .trackKey)
         dateAdded = try? c.decodeIfPresent(Date.self, forKey: .dateAdded)
@@ -96,7 +99,8 @@ struct Track: Identifiable, Hashable {
 
     var album: String? { info.album }
 
-    var hasLyrics: Bool { lrcURL != nil || !(info.plainLyrics ?? "").isEmpty }
+    /// Only lyrics that follow the song: ones without times are never shown.
+    var hasLyrics: Bool { lrcURL != nil }
 
     /// Artwork, lyrics (or known to be instrumental) and animated artwork are all saved.
     var hasAllDetails: Bool { artworkURL != nil && (hasLyrics || info.instrumental == true) && motionURL != nil }
@@ -240,6 +244,7 @@ enum Library {
             try Data(lrc.utf8).write(to: lrcURL(for: audio), options: .atomic)
         } else {
             info.syncedLyricsSource = old.syncedLyricsSource
+            info.translations = old.translations ?? new.translations
             info.wordSync = old.wordSync ?? new.wordSync
         }
         if let artwork {

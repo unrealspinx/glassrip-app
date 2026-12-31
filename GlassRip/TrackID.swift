@@ -31,6 +31,18 @@ enum TrackID {
         return nil
     }
 
+    /// The playlist a YouTube or YouTube Music link names, alone or together with a song.
+    static func playlistID(in link: String?) -> String? {
+        guard let link, let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = parts.host?.lowercased(), host == "youtu.be" || matches(host, "youtube.com") else { return nil }
+        let segments = parts.path.components(separatedBy: "/").filter { !$0.isEmpty }
+        var id = parts.queryItems?.first { $0.name == "list" }?.value
+        if id == nil, segments.count == 2, segments[0] == "browse", segments[1].hasPrefix("VL") { id = String(segments[1].dropFirst(2)) }
+        guard let id, (2...64).contains(id.count), isID(id, length: id.count, extra: ["-", "_"]) else { return nil }
+        return id
+    }
+
     /// A key as the server makes it; anything else is refused before it reaches a URL or a file name.
     static func isValid(_ key: String) -> Bool {
         if key.hasPrefix("yt-") { return isID(String(key.dropFirst(3)), length: 11, extra: ["-", "_"]) }

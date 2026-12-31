@@ -8,6 +8,8 @@ import UIKit
 enum MusicPage: Hashable {
     case artist(name: String, id: String?, song: String?)
     case album(title: String, artist: String?, id: String?, song: String?, duration: Double?)
+    /// A YouTube Music playlist.
+    case playlist(id: String)
     /// Every album or single of an artist.
     case albums(title: String, artist: String, list: [AlbumSummary])
 
@@ -15,6 +17,7 @@ enum MusicPage: Hashable {
         switch self {
         case .artist(let name, _, _): name
         case .album(let title, _, _, _, _): title
+        case .playlist: "Playlist"
         case .albums(let title, _, _): title
         }
     }
@@ -238,9 +241,21 @@ enum PageImages {
     static func load(_ path: String?, client: ServerClient?) async -> UIImage? {
         guard let path else { return nil }
         if let hit = cache.object(forKey: path as NSString) { return hit }
-        guard let client, let data = try? await client.data(path: path), let image = UIImage(data: data) else { return nil }
+        guard let image = await fetch(path, client: client) else { return nil }
         cache.setObject(image, forKey: path as NSString)
         return image
+    }
+
+    /// A picture from the computer. One that doesn't arrive is asked for twice more, a little later.
+    static func fetch(_ path: String, client: ServerClient?) async -> UIImage? {
+        guard let client else { return nil }
+        for wait in [0, 1.5, 4] {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled else { return nil }
+            if let data = try? await client.data(path: path), let image = UIImage(data: data) { return image }
+        }
+        Diagnostics.log("artwork didn't load: \(path.prefix(24))")
+        return nil
     }
 
     /// A signature from Wikimedia, only if it has transparency: a scan on paper can't be drawn as ink.
@@ -692,6 +707,8 @@ struct MusicPageView: View {
             ArtistView(model: model, name: name, id: id, song: song)
         case .album(let title, let artist, let id, let song, let duration):
             AlbumView(model: model, title: title, artist: artist, id: id, song: song, duration: duration)
+        case .playlist(let id):
+            AlbumView(model: model, title: "Playlist", artist: nil, id: id, song: nil, duration: nil, isPlaylistLink: true)
         case .albums(let title, let artist, let list):
             AlbumListView(model: model, title: title, artist: artist, list: list)
         }

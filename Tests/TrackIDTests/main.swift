@@ -32,6 +32,15 @@ check(TrackID.jioSaavnToken("https://www.jiosaavn.com/song/glass-harbor/OgwhbhtD
 check(TrackID.jioSaavnToken("https://evil.example/song/a/OgwhbhtDRwM") == nil, "token only from JioSaavn")
 check(TrackID.looksLikeLink("jiosaavn.com/song/a/b"), "JioSaavn link without scheme")
 
+let list = "PLabcDEF_123-xyz"
+check(TrackID.playlistID(in: "https://music.youtube.com/playlist?list=\(list)&si=abc") == list, "playlist link")
+check(TrackID.playlistID(in: "https://music.youtube.com/browse/VL\(list)") == list, "playlist's browse link")
+check(TrackID.playlistID(in: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=\(list)") == list, "a song in a playlist")
+check(TrackID.key(for: "https://music.youtube.com/playlist?list=\(list)") == nil, "a playlist isn't a song")
+check(TrackID.playlistID(in: "https://music.youtube.com/watch?v=dQw4w9WgXcQ") == nil, "a song alone")
+check(TrackID.playlistID(in: "https://evil.example/playlist?list=\(list)") == nil, "playlists only from YouTube")
+check(TrackID.playlistID(in: "https://music.youtube.com/playlist?list=../../x") == nil, "a bad playlist ID")
+
 check(TrackID.looksLikeLink("https://youtu.be/dQw4w9WgXcQ"), "https link")
 check(TrackID.looksLikeLink("music.youtube.com/watch?v=dQw4w9WgXcQ"), "link without scheme")
 check(!TrackID.looksLikeLink("daft punk one more time"), "search text")

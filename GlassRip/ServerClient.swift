@@ -25,6 +25,7 @@ struct PreparedTrack: Decodable {
         var syncedSource: String?
         var instrumental: Bool?
         var wordSync: Bool?
+        var translations: [String: String]?
     }
     struct Artwork: Decodable {
         var mimeType: String?
@@ -60,6 +61,7 @@ struct PreparedTrack: Decodable {
         info.syncedLyricsSource = lyrics?.syncedSource
         info.instrumental = lyrics?.instrumental
         info.wordSync = lyrics?.wordSync
+        info.translations = lyrics?.translations
         return info
     }
 
@@ -278,7 +280,7 @@ struct ServerClient {
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
-        if await OpusSupport.playable { body["audio"] = "opus" }  // smaller files; servers before 1.4.4 ignore it
+        if await OpusSupport.playable { body["audio"] = StreamFormat.chosen.rawValue }  // AAC when the iPhone can't play Opus
         if LosslessPolicy.isChosen(TrackID.key(for: link)), LosslessPolicy.allowedNow {
             body["lossless"] = true  // the music folder's file, if one matches, or a source's
             if let codec = LosslessPolicy.codec { body["losslessCodec"] = codec }  // servers that send one format ignore it
@@ -314,6 +316,11 @@ struct ServerClient {
     func album(title: String, artist: String?, id: String?, song: String?, duration: Double?) async throws -> AlbumPage {
         try await page("album", ["id": id, "title": title, "artist": artist, "song": song,
                                  "duration": duration.map { String(format: "%.0f", $0) }])
+    }
+
+    /// GET /playlist: a YouTube Music playlist and its songs, in the form of an album page. Servers before 1.6.6 answer 404.
+    func playlist(id: String) async throws -> AlbumPage {
+        try await page("playlist", ["id": id])
     }
 
     /// GET /album/cover: the clean edition's cover, or nil.
@@ -444,7 +451,7 @@ struct ServerClient {
     }
 
     static let missingAwayKeyMessage = "Couldn't reach the computer at home, and the away-from-home key is missing. "
-        + "In GlassRip on your computer, open Away from Home, scan its code with the Camera, and tap Use in the question that appears."
+        + "In GlassRip on your computer, open Away from Home, then scan its code with Scan QR in Settings here."
 
     /// Turns networking errors into guidance without hiding the original error.
     static func describe(_ error: Error) -> Notice {

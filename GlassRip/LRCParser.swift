@@ -103,49 +103,105 @@ enum LRCParser {
         return result
     }
 
-    /// Moves "(whoa)" at the end of a line to its background vocals.
+    /// Moves what is in brackets, wherever it is in the line, to the line's background vocals:
+    /// "You get a pass (yeah), don't you" becomes "You get a pass, don't you" with "Yeah" under it.
     private static func separatingAdlibs(_ line: LyricLine, nextLine: TimeInterval? = nil) -> LyricLine {
-        var main = line.text.trimmingCharacters(in: .whitespaces)
-        while main.hasSuffix(")"), let open = main.lastIndex(of: "(") {
-            let before = main[..<open].trimmingCharacters(in: .whitespaces)
-            guard !before.isEmpty else { break }
-            main = before
+        guard line.text.contains("("), line.text.contains(")") else { return line }
+        var main = ""
+        var adlibs: [String] = []
+        var depth = 0
+        for character in line.text {
+            if character == "(" {
+                depth += 1
+                if depth == 1 { adlibs.append("") }
+            } else if character == ")" {
+                depth = max(0, depth - 1)
+            } else if depth > 0 {
+                adlibs[adlibs.count - 1].append(character)
+            } else {
+                main.append(character)
+            }
         }
-        guard main.count < line.text.count else { return line }
-        func plain(_ text: String) -> String { text.filter { $0 != "(" && $0 != ")" } }
-        let adlib = capitalized(plain(String(line.text.dropFirst(main.count))).trimmingCharacters(in: .whitespaces))
-        guard !adlib.isEmpty else { return line }
-        var words = line.words
-        var background: [LyricWord] = []
-        if !words.isEmpty {
-            let letters = main.filter { !$0.isWhitespace }.count
-            var seen = 0
-            var split = 0
-            while split < words.count, seen < letters {
-                seen += words[split].text.filter { !$0.isWhitespace }.count
-                split += 1
-            }
-            guard seen == letters, split < words.count else { return line }
-            background = words[split...].map { LyricWord(text: plain($0.text), start: $0.start, end: $0.end) }
-                .filter { !isBlank(Substring($0.text)) }
-            words = Array(words[..<split])
-            if let first = background.first { background[0].text = capitalized(first.text) }
-            if !background.isEmpty, background.allSatisfy({ $0.end - $0.start < 0.01 }),
-               let start = words.last?.end {
-                // Line lyrics write an adlib after the words it follows: it is sung once they end,
-                // before the next line, so it lights up in that gap (or overlaps the next line a little).
-                let count = Double(adlib.split(separator: " ").count)
-                let gap = min((nextLine ?? start + 2.5) - start, 2.5)
-                background = spread(adlib, from: start, to: start + max(gap, 0.3 * count))
-            }
+        let startsWithAdlib = line.text.trimmingCharacters(in: .whitespaces).hasPrefix("(")
+        main = tidied(main)
+        if startsWithAdlib { main = capitalized(main) }
+        adlibs = adlibs.map { capitalized($0.trimmingCharacters(in: .whitespaces)) }.filter(hasLetters)
+        guard hasLetters(main), !adlibs.isEmpty else { return line }
+        let adlib = adlibs.joined(separator: " ")
+
+        var (words, background) = separatedWords(line.words)
+        if startsWithAdlib, let first = words.first { words[0].text = capitalized(first.text) }
+        if !background.isEmpty, background.allSatisfy({ $0.end - $0.start < 0.01 }), let start = words.last?.end {
+            // Line lyrics write an adlib after the words it follows: it is sung once they end,
+            // before the next line, so it lights up in that gap (or overlaps the next line a little).
+            let count = Double(adlib.split(separator: " ").count)
+            let gap = min((nextLine ?? start + 2.5) - start, 2.5)
+            background = spread(adlib, from: start, to: start + max(gap, 0.3 * count))
         }
         return LyricLine(id: line.id, time: line.time, text: main, words: words,
                          background: background, backgroundText: adlib, otherVoice: line.otherVoice)
     }
 
+    /// The words outside and inside brackets, each with its own times. A comma left after a bracket goes to the
+    /// main word before it.
+    private static func separatedWords(_ words: [LyricWord]) -> (main: [LyricWord], adlibs: [LyricWord]) {
+        var main: [LyricWord] = []
+        var adlibs: [LyricWord] = []
+        var depth = 0
+        func endWord(_ list: inout [LyricWord]) {
+            if let last = list.last, !last.text.hasSuffix(" ") { list[list.count - 1].text += " " }
+        }
+        for word in words {
+            var outside = ""
+            var inside = ""
+            var opens = false
+            for character in word.text {
+                if character == "(" {
+                    if depth == 0 { opens = true }
+                    depth += 1
+                } else if character == ")" {
+                    depth = max(0, depth - 1)
+                } else if depth > 0 {
+                    inside.append(character)
+                } else {
+                    outside.append(character)
+                }
+            }
+            if hasLetters(inside) {
+                if opens {
+                    endWord(&adlibs)
+                    endWord(&main)
+                    inside = capitalized(inside)
+                }
+                if outside.hasSuffix(" "), !inside.hasSuffix(" ") { inside += " " }
+                adlibs.append(LyricWord(text: inside, start: word.start, end: word.end))
+            }
+            if hasLetters(outside) {
+                main.append(LyricWord(text: outside, start: word.start, end: word.end))
+            } else if let last = main.last {
+                let mark = outside.trimmingCharacters(in: .whitespaces)
+                if !mark.isEmpty { main[main.count - 1].text = last.text.trimmingCharacters(in: .whitespaces) + mark + " " }
+            }
+        }
+        if let last = adlibs.last { adlibs[adlibs.count - 1].text = last.text.trimmingCharacters(in: .whitespaces) }
+        return (main, adlibs)
+    }
+
+    /// Text that lost a part of itself, without the double spaces and loose commas that leaves.
+    private static func tidied(_ text: String) -> String {
+        let closed = text.replacingOccurrences(of: #"\s+([,.!?;:])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        return closed.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: #"^[,.;:]\s*"#, with: "", options: .regularExpression)
+    }
+
+    private static func hasLetters(_ text: String) -> Bool {
+        text.contains { $0.isLetter || $0.isNumber }
+    }
+
     /// A line in brackets, or inside a bracket that runs over several lines, is sung by another voice
     /// (a sample, a hook, a second singer). As in Apple Music it goes on the other side, without the brackets.
-    /// "(Yeah) back to me" stays as it is: the main voice sings after the bracket.
+    /// "(Yeah) back to me" isn't one: the main voice sings after the bracket.
     private static func otherVoices(_ lines: [LyricLine]) -> [LyricLine] {
         var openFor = 0  // lines a bracket still open may cover; a few at most, in case it never closes
         var voiced: [LyricLine] = lines.map { line in
@@ -305,12 +361,15 @@ enum LRCParser {
     }
 
     /// What stays together when a line wraps: the syllables of a word. Chinese and Japanese may break
-    /// anywhere. Letters that join (Arabic, Hindi) become one piece, so they keep their shapes.
+    /// anywhere, and "ha-ha-ha-ha" after a hyphen; a word too long for a row breaks between syllables. Letters
+    /// that join (Arabic, Hindi) become one piece, so they keep their shapes.
     static func wrapGroups(_ words: [LyricWord]) -> [[LyricWord]] {
         var groups: [[LyricWord]] = []
         var open = false
         for word in words {
-            if open, let previous = groups.last?.last, !breaksAnywhere(previous.text), !breaksAnywhere(word.text) {
+            if open, let previous = groups.last?.last, !breaksAnywhere(previous.text), !breaksAnywhere(word.text),
+               !endsWithHyphen(previous.text),
+               joins(word.text) || (groups.last ?? []).reduce(word.text.count, { $0 + $1.text.count }) <= longestGroup {
                 if joins(previous.text) && joins(word.text) {
                     groups[groups.count - 1] = [LyricWord(text: previous.text + word.text, start: previous.start, end: word.end)]
                 } else {
@@ -322,6 +381,13 @@ enum LRCParser {
             open = !word.text.hasSuffix(" ")
         }
         return groups
+    }
+
+    /// About as many letters as fit across the screen in the lyrics' size.
+    private static let longestGroup = 16
+
+    private static func endsWithHyphen(_ text: String) -> Bool {
+        ["-", "\u{2010}", "\u{2011}", "–", "—"].contains { text.hasSuffix($0) }
     }
 
     /// The start and end of each part of the same line split differently, as the pronunciations are.
@@ -410,5 +476,52 @@ enum LRCParser {
 
     private static func stripWordTimestamps(_ text: String) -> String {
         text.replacingOccurrences(of: wordTimestamp, with: "", options: .regularExpression)
+    }
+}
+
+/// Written-out forms of the way Caribbean Spanish is sung ("pa'", "to'", "lo' partie'", "llegao"), which Apple's
+/// on-device translation otherwise leaves as they are or takes for other words. Only used to translate: the lyrics
+/// themselves keep the singer's words.
+enum SpanishSlang {
+    private static let words: [String: String] = [
+        "pa": "para", "pa'": "para", "pal": "para el", "pa'l": "para el", "to'": "todo", "to": "todo", "toa": "toda", "to'a": "toda",
+        "to's": "todos", "tos": "todos", "toas": "todas", "to'as": "todas", "na'": "nada", "na": "nada", "vo'a": "voy a", "vo'": "voy",
+        "voa": "voy a", "e'": "es", "ere'": "eres", "'toy": "estoy", "toy": "estoy", "'tá": "está", "tá": "está", "ta'": "está",
+        "'tás": "estás", "'tamo'": "estamos", "tamo'": "estamos", "tamo": "estamos", "'tán": "están", "nadien": "nadie",
+        "vamo'": "vamos", "vamo": "vamos", "má'": "más", "ma'": "más", "despué'": "después", "entonce'": "entonces", "ve'": "ves", "da'": "das",
+        "jevo": "novio", "jeva": "novia", "chavos": "dinero", "chavo'": "dinero", "corillo": "grupo de amigos",
+        "janguear": "salir de fiesta", "jangueo": "fiesta", "bellaca": "excitada", "bellaco": "excitado", "bellaquera": "excitación",
+        "perrear": "bailar pegados", "perreo": "baile pegado", "gata": "chica", "gatas": "chicas", "gata'": "chicas",
+        "guagua": "camioneta", "chingar": "tener sexo", "chingando": "teniendo sexo",
+    ]
+    private static let kept: Set<String> = ["cacao", "bacalao", "bilbao", "nao", "tao"]
+
+    static func written(_ text: String) -> String {
+        let plain = text.replacingOccurrences(of: "’", with: "'")
+        guard let pattern = try? NSRegularExpression(pattern: #"'?[\p{L}]+(?:'[\p{L}]+)*'?"#) else { return plain }
+        var result = plain
+        for match in pattern.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)).reversed() {
+            guard let range = Range(match.range, in: plain), let there = Range(match.range, in: result) else { continue }
+            let word = String(plain[range])
+            let full = expanded(word)
+            if full != word { result.replaceSubrange(there, with: full) }
+        }
+        return result
+    }
+
+    private static func expanded(_ word: String) -> String {
+        let lower = word.lowercased()
+        var full = words[lower]
+        if full == nil, !kept.contains(lower) {
+            if lower.hasSuffix("ao"), lower.count > 3 {
+                full = String(lower.dropLast(2)) + "ado"  // llegao, pegao
+            } else if lower.hasSuffix("ao'"), lower.count > 4 {
+                full = String(lower.dropLast(3)) + "ados"
+            } else if lower.hasSuffix("'"), let vowel = lower.dropLast().last, "aeiouáéíóú".contains(vowel) {
+                full = String(lower.dropLast()) + "s"  // lo' partie'
+            }
+        }
+        guard let full else { return word }
+        return word.first?.isUppercase == true ? full.prefix(1).uppercased() + full.dropFirst() : full
     }
 }

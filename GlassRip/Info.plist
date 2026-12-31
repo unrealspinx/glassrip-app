@@ -47,6 +47,8 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>GlassRip uses the camera only to scan the code shown by GlassRip on your computer.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>GlassRip connects to the server running on your computer to fetch audio for offline listening.</string>
 	<key>NSAppTransportSecurity</key>

@@ -444,7 +444,26 @@ final class AppModel {
         saving.insert(item, at: 0)
         download.start()
         Task { await self.streamMotion(state.key, client: client) }
+        Task { await self.fetchLateDetails(state, client: client) }
         return item.track
+    }
+
+    /// A slow lyrics or artwork site never holds a song back, so its cover or lyrics may reach the computer
+    /// after the song was sent. Asked for again twice, for the songs that came without them.
+    private func fetchLateDetails(_ sent: PreparedTrack, client: ServerClient) async {
+        let noCover = sent.artworkData == nil, noLyrics = (sent.lyrics?.synced ?? "").isEmpty
+        guard noCover || noLyrics else { return }
+        for wait in [6, 15] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard let track = savingItem(forKey: sent.key)?.track else { return }
+            guard let late = try? await client.status(sent.key), late.stage == "ready" else { continue }
+            let cover = noCover && track.artworkURL == nil ? late.artworkData : nil
+            let hasNewLyrics = noLyrics && track.lrcURL == nil && !(late.lyrics?.synced ?? "").isEmpty
+            guard cover != nil || hasNewLyrics else { continue }
+            Diagnostics.log("details of \(sent.key) arrived late")
+            try? applyDetails(late.info, synced: late.lyrics?.synced, artwork: cover, to: track, key: sent.key)
+            return
+        }
     }
 
     /// A transfer for a prepared track into its Incomplete folder, with its artwork and lyrics beside it. Not started.
@@ -941,40 +960,7 @@ final class AppModel {
             let job = try await client.refresh(track, duration: duration, jobID: jobID)
             guard savingItem(forKey: key) != nil else { return }  // the stream ended meanwhile: nothing to keep
             let folder = try Library.incompleteFolder(for: key)
-            let old = track.info
-            var info = Library.merged(old, with: job.info)
-            var lyrics: (url: URL, text: String)?
-            if let synced = job.lyrics?.synced, !synced.isEmpty, !(old.wordSync == true && info.wordSync != true) {
-                let url = folder.appending(path: "lyrics.lrc")
-                try Data(synced.utf8).write(to: url, options: .atomic)
-                lyrics = (url, synced)
-            } else {
-                info.syncedLyricsSource = old.syncedLyricsSource
-                info.wordSync = old.wordSync ?? info.wordSync
-            }
-            var cover: URL?
-            let artwork = job.artworkFile
-            if let artwork {  // a new name, so no cached picture of the old file is shown
-                let url = folder.appending(path: "artwork-\(UUID().uuidString.prefix(8)).\(artwork.ext)")
-                try artwork.data.write(to: url, options: .atomic)
-                cover = url
-            }
-            let oldCover = track.artworkURL
-            changeStream(key) { item in
-                item.track.info = info
-                if let lyrics {
-                    item.track.lrcURL = lyrics.url
-                    item.syncedLyrics = lyrics.text
-                }
-                if let cover {
-                    item.track.artworkURL = cover
-                    item.artwork = artwork
-                }
-            }
-            if cover != nil, let oldCover, oldCover.deletingLastPathComponent() == folder {
-                try? FileManager.default.removeItem(at: oldCover)
-            }
-            reload()
+            try applyDetails(job.info, synced: job.lyrics?.synced, artwork: job.artworkFile, to: track, key: key)
             // Animated artwork: Apple Music's, else a Spotify canvas, as the computer finds it for a refresh.
             if let clip = await client.motion("jobs/\(jobID)/motion").clip, savingItem(forKey: key) != nil {
                 let url = folder.appending(path: "motion-\(UUID().uuidString.prefix(8)).mp4")
@@ -988,6 +974,45 @@ final class AppModel {
         } catch {
             updateNotice = ServerClient.describe(error)
         }
+    }
+
+    /// Gives a streaming song new details, lyrics and artwork, and shows them.
+    private func applyDetails(_ new: TrackInfo, synced: String?, artwork: (data: Data, ext: String)?, to track: Track, key: String) throws {
+        let folder = try Library.incompleteFolder(for: key)
+        let old = track.info
+        var info = Library.merged(old, with: new)
+        var lyrics: (url: URL, text: String)?
+        if let synced, !synced.isEmpty, !(old.wordSync == true && info.wordSync != true) {
+            let url = folder.appending(path: "lyrics.lrc")
+            try Data(synced.utf8).write(to: url, options: .atomic)
+            lyrics = (url, synced)
+        } else {
+            info.syncedLyricsSource = old.syncedLyricsSource
+            info.translations = old.translations ?? info.translations
+            info.wordSync = old.wordSync ?? info.wordSync
+        }
+        var cover: URL?
+        if let artwork {  // a new name, so no cached picture of the old file is shown
+            let url = folder.appending(path: "artwork-\(UUID().uuidString.prefix(8)).\(artwork.ext)")
+            try artwork.data.write(to: url, options: .atomic)
+            cover = url
+        }
+        let oldCover = track.artworkURL
+        changeStream(key) { item in
+            item.track.info = info
+            if let lyrics {
+                item.track.lrcURL = lyrics.url
+                item.syncedLyrics = lyrics.text
+            }
+            if let cover {
+                item.track.artworkURL = cover
+                item.artwork = artwork
+            }
+        }
+        if cover != nil, let oldCover, oldCover.deletingLastPathComponent() == folder {
+            try? FileManager.default.removeItem(at: oldCover)
+        }
+        reload()
     }
 
     /// Changes a streaming song wherever it is kept: arriving, finished, or sent ahead for the queue.

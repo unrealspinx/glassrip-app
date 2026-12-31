@@ -61,9 +61,28 @@ struct AudioQuality: Codable, Hashable {
         case nil: break
         }
         if let bitrate, bitrate >= 1000 {
-            parts.append("\(bitrate / 1000) kbps")
+            parts.append(Self.kbps(bitrate))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// "77 kbps".
+    static func kbps(_ bitrate: Int) -> String { "\(bitrate / 1000) kbps" }
+
+    /// The codec and average bitrate as the iPhone reads them, for songs saved without them.
+    static func read(_ asset: AVAsset) async -> (codec: String?, bitrate: Int?) {
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return (nil, nil) }
+        let rate = (try? await track.load(.estimatedDataRate)) ?? 0
+        let format = try? await track.load(.formatDescriptions).first
+        let id = format.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mFormatID }
+        let codec: String?
+        switch id {
+        case kAudioFormatOpus: codec = "opus"
+        case kAudioFormatMPEG4AAC: codec = "aac"
+        case kAudioFormatMPEGLayer3: codec = "mp3"
+        default: codec = nil
+        }
+        return (codec, rate >= 1000 ? Int(rate) : nil)
     }
 
     /// The computer's rule, for audio the iPhone measures itself.

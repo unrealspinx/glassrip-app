@@ -267,7 +267,7 @@ struct LosslessMarkView: View {
     let height: CGFloat
     let lineWidth: CGFloat
 
-    private static let image: UIImage? = Bundle.main.path(forResource: "LosslessMark", ofType: "png")
+    fileprivate static let image: UIImage? = Bundle.main.path(forResource: "LosslessMark", ofType: "png")
         .flatMap { UIImage(contentsOfFile: $0) }
 
     var body: some View {
@@ -283,6 +283,30 @@ struct LosslessMarkView: View {
                 .frame(width: width, height: height)
         }
     }
+}
+
+/// The mark as a picture in the text's color, for menus, which only draw pictures.
+enum LosslessIcon {
+    static let menu: Image = {
+        let size = CGSize(width: 25, height: 15)
+        let drawn = UIGraphicsImageRenderer(size: size).image { context in
+            if let mark = LosslessMarkView.image {
+                let scale = min(size.width / mark.size.width, size.height / mark.size.height)
+                let fitted = CGSize(width: mark.size.width * scale, height: mark.size.height * scale)
+                mark.draw(in: CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2,
+                                     width: fitted.width, height: fitted.height))
+            } else {
+                let bounds = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+                context.cgContext.addPath(LosslessMark().path(in: bounds).cgPath)
+                context.cgContext.setStrokeColor(UIColor.black.cgColor)
+                context.cgContext.setLineWidth(1.4)
+                context.cgContext.setLineCap(.round)
+                context.cgContext.setLineJoin(.round)
+                context.cgContext.strokePath()
+            }
+        }
+        return Image(uiImage: drawn.withRenderingMode(.alwaysTemplate))
+    }()
 }
 
 /// A coil of three loops, drawn to look like Apple's Lossless mark (Apple doesn't offer it as a symbol).
@@ -415,7 +439,7 @@ struct AudioQualitySettingsView: View {
                         LabeledContent("Use Lossless on", value: mode.title)
                     }
                 } footer: {
-                    Text("Songs play in Opus unless you turn on Lossless in a song's ··· menu. Lossless is about five times larger, so choose which networks may use it.")
+                    Text("Songs play in Opus or AAC, as chosen in Settings, unless you turn on Lossless in a song's ··· menu. Lossless is about five times larger, so choose which networks may use it.")
                 }
                 .listRowBackground(Color.white.opacity(0.08))
 
@@ -466,6 +490,14 @@ extension Player {
             return measured
         }
         return quality
+    }
+
+    /// "Opus · 77 kbps": the current song's format and average bitrate.
+    var formatText: String? {
+        let quality = shownQuality
+        let rate = quality?.bitrate ?? measured?.bitrate
+        let parts = [quality?.label ?? AudioQuality.name(measured?.codec), rate.map(AudioQuality.kbps)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

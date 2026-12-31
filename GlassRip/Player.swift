@@ -22,6 +22,8 @@ final class Player {
     private(set) var duration: Double = 0
     /// Lossless or Hi-Res Lossless for the current track's audio; nil for AAC and Opus.
     private(set) var quality: AudioQuality?
+    /// The codec and average bitrate read from the audio itself.
+    private(set) var measured: (codec: String?, bitrate: Int?)?
     /// 0.5 to 1.5. The pitch follows the speed (varispeed), and the setting is kept between launches.
     private(set) var speed: Double = Player.savedSpeed
     @ObservationIgnored var isScrubbing = false
@@ -168,6 +170,7 @@ final class Player {
         currentTime = 0
         duration = 0
         quality = nil
+        measured = nil
         wantsToPlay = true
         player.play()
         publish()
@@ -324,8 +327,10 @@ final class Player {
     private func readQuality(of item: AVPlayerItem) {
         Task { @MainActor [weak self] in
             let found = await AudioQuality.of(item.asset)
+            let read = await AudioQuality.read(item.asset)
             guard let self, player.currentItem === item else { return }  // another song started meanwhile
             quality = found
+            measured = read
         }
     }
 

@@ -235,8 +235,8 @@ struct NowPlayingView: View {
             .accessibilityElement(children: .contain)
 
             HStack(spacing: 5) {
-                FavoriteButton(track: track).background { roundButton }
-                moreMenu(track).background { roundButton }
+                FavoriteButton(track: track)
+                moreMenu(track)
             }
             .padding(.trailing, -6)  // the symbols, not their touch areas, line up with the seek bar's end
         }
@@ -273,14 +273,6 @@ struct NowPlayingView: View {
             .accessibilityHint("Opens an artist")
         } else {
             pageLink(artists.first, hint: "Opens the artist") { content }
-        }
-    }
-
-    /// Apple Music puts these two buttons on circles beside the lyrics and the queue, but not under the artwork.
-    @ViewBuilder
-    private var roundButton: some View {
-        if shown != .artwork {
-            Circle().fill(.white.opacity(0.12)).frame(width: 32, height: 32)
         }
     }
 
@@ -330,7 +322,7 @@ struct NowPlayingView: View {
                 if model.canChooseLossless(track) {
                     Toggle(isOn: Binding(get: { LosslessPolicy.isChosen(track.key) },
                                          set: { model.setLossless($0, for: track) })) {
-                        Label("Lossless", systemImage: "waveform")
+                        Label { Text("Lossless") } icon: { LosslessIcon.menu }
                         if model.losslessSwitching == track.key { Text("Switching…") }
                     }
                 }
@@ -376,11 +368,10 @@ struct NowPlayingView: View {
         .accessibilityLabel("More")
     }
 
-    /// "Opus · Streaming": one small line at the end of the More menu.
+    /// "Opus · 77 kbps · Streaming": one small line at the end of the More menu.
     private func statusLine(_ track: Track) -> String? {
-        let quality = player.current?.audioURL == track.audioURL ? player.shownQuality : track.info.audioQuality
         let streaming = !track.isSaved && !model.isDownloading(track.key) && model.savingItem(forKey: track.key) != nil
-        let parts = [quality?.label, streaming ? "Streaming" : nil].compactMap { $0 }
+        let parts = [player.formatText, streaming ? "Streaming" : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -798,6 +789,8 @@ private struct LyricsPanel: View {
     @State private var translationReady = false
     @State private var configuration: TranslationSession.Configuration?
     @State private var translationNote: String?
+    /// The translation came with the lyrics, written by people, so the iPhone doesn't make its own.
+    @State private var writtenByPeople = false
     @AppStorage("lyricsTranslation") private var showTranslation = false
     @AppStorage("lyricsPronunciation") private var showPronunciation = false
 
@@ -815,11 +808,12 @@ private struct LyricsPanel: View {
         return hasher.finalize()
     }
 
-    /// Changes when Update Details rewrites the lyrics file, which keeps its name.
+    /// Changes when Update Details rewrites the lyrics file, which keeps its name, or adds a translation.
     private var lyricsVersion: String {
         guard let url = track.lrcURL else { return "" }
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        return url.path + "@\(modified?.timeIntervalSince1970 ?? 0)"
+        let translated = (track.info.translations ?? [:]).values.reduce(0) { $0 + $1.count }
+        return url.path + "@\(modified?.timeIntervalSince1970 ?? 0)+\(translated)"
     }
 
     var body: some View {
@@ -834,13 +828,6 @@ private struct LyricsPanel: View {
                         translationStatus
                         source("Synced lyrics", track.info.syncedLyricsSource)
                         Color.clear.frame(height: 220)  // the last lines can also reach the top
-                    } else if let plain = track.info.plainLyrics, !plain.isEmpty {
-                        Text(plain)
-                            .font(.title.bold())
-                            .lineSpacing(10)
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        source("Lyrics", track.info.lyricsSource)
                     } else {
                         ContentUnavailableView(
                             "Lyrics unavailable", systemImage: "quote.bubble",
@@ -892,6 +879,8 @@ private struct LyricsPanel: View {
             } else if !translationReady {
                 Button("Download \(LyricsTranslations.names(missingPacks)) and Translate") { translationReady = true; startTranslation() }
                     .font(.footnote.weight(.semibold))
+            } else if writtenByPeople {
+                Text("Translated by people").font(.caption).foregroundStyle(.white.opacity(0.65))
             } else if !translations.isEmpty {
                 Text(untranslatable.isEmpty ? "Translated on this iPhone"
                      : "Translated on this iPhone. Lines in \(LyricsTranslations.names(untranslatable)) can't be translated here.")
@@ -907,8 +896,13 @@ private struct LyricsPanel: View {
         if preview { text = LyricsTranslations.previewLRC }
         #endif
         if text.isEmpty, let url = track.lrcURL, let saved = try? String(contentsOf: url, encoding: .utf8) { text = saved }
-        lines = LRCParser.display(LRCParser.parse(text))
-        translations = [:]  // the lyrics may have been replaced
+        let parsed = LRCParser.parse(text)
+        let timed = Set(parsed.map(\.time)).count > 1  // every line at 0:00 isn't synced
+        lines = timed || parsed.count == 1 ? LRCParser.display(parsed) : []
+        let written = LyricsTranslations.written(track.info.translations, for: lines)
+        writtenByPeople = !written.isEmpty
+        translations = written  // the lyrics may have been replaced
+        translationNote = nil
         queue = []
         canTranslate = false
         let texts = lines.map(\.text)
@@ -930,6 +924,11 @@ private struct LyricsPanel: View {
             return
         }
         #endif
+        if writtenByPeople {
+            canTranslate = true
+            translationReady = true
+            return
+        }
         let own = LyricsTranslations.target.languageCode?.identifier
         let foreign = perLine.filter { String($0.value.prefix(2)) != own }  // lines already in the phone's language stay
         var supported: [String] = [], missing: [String] = [], unsupported: [String] = []
@@ -978,7 +977,10 @@ private struct LyricsPanel: View {
     private func translate(with session: TranslationSession) async {
         guard let code = queue.first else { return }
         let texts = Array(Set(lines.map(\.text).filter { !$0.isEmpty && lineLanguages[$0] == code }))
-        let requests = texts.map { TranslationSession.Request(sourceText: $0, clientIdentifier: $0) }
+        let requests = texts.map { line in
+            // Sung short forms ("pa'", "to'") written out, or the phone takes them for other words.
+            TranslationSession.Request(sourceText: code.hasPrefix("es") ? SpanishSlang.written(line) : line, clientIdentifier: line)
+        }
         do {
             var found: [String: String] = [:]
             for response in try await session.translations(from: requests) {

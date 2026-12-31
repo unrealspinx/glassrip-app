@@ -317,6 +317,8 @@ struct AlbumView: View {
     let id: String?
     let song: String?
     let duration: Double?
+    /// `id` is a YouTube Music playlist's. An album's own playlist link opens the album.
+    var isPlaylistLink = false
 
     @Environment(\.openPage) private var openPage
     @State private var page: AlbumPage?
@@ -337,6 +339,9 @@ struct AlbumView: View {
     @ScaledMetric(relativeTo: .footnote) private var moreWidth: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Songs from many albums and artists: each with its own cover and artist.
+    private var isPlaylist: Bool { isPlaylistLink && (page?.kind ?? "Playlist") == "Playlist" }
+
     private var songs: [PageSong] {
         let results = page?.tracks ?? [], missing = page?.missing ?? []
         if !results.isEmpty || !missing.isEmpty {
@@ -344,6 +349,7 @@ struct AlbumView: View {
             guard !missing.isEmpty else { return found }
             return (found + missing.map { PageSong(missing: $0) }).sorted { ($0.number ?? 999) < ($1.number ?? 999) }
         }
+        if isPlaylistLink { return [] }
         return model.savedSongs(onAlbum: title, artist: artist).map { PageSong(saved: $0) }
     }
 
@@ -459,7 +465,7 @@ struct AlbumView: View {
     @ViewBuilder
     private var detailsLine: some View {
         let saved = songs.compactMap(\.saved)
-        let genre = saved.lazy.compactMap { $0.info.genres?.first }.first ?? page?.kind
+        let genre = isPlaylist ? page?.kind : saved.lazy.compactMap { $0.info.genres?.first }.first ?? page?.kind
         let text = [genre, page?.year].compactMap { $0 }.joined(separator: " · ")
         let badges = Set(saved.compactMap { $0.info.audioQuality?.losslessBadge })
         let badge = badges.isEmpty ? nil : (badges == ["Hi-Res Lossless"] ? "Hi-Res Lossless" : "Lossless")
@@ -524,7 +530,7 @@ struct AlbumView: View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search this album", text: $search)
+                TextField(isPlaylist ? "Search this playlist" : "Search this album", text: $search)
                     .focused($searchFocused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
@@ -553,9 +559,9 @@ struct AlbumView: View {
     private func list(_ shown: [PageSong]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(shown) { song in
-                PageSongRow(song: song, showArtwork: false, client: model.client, isCurrent: model.isCurrent(song),
-                            isPlaying: model.player.isPlaying, allowAlbumLink: false,
-                            albumArtists: artists.map(\.name)) {
+                PageSongRow(song: song, showArtwork: isPlaylist, client: model.client, isCurrent: model.isCurrent(song),
+                            isPlaying: model.player.isPlaying, allowAlbumLink: isPlaylist,
+                            albumArtists: isPlaylist ? nil : artists.map(\.name)) {
                     if model.isCurrent(song) { model.player.togglePlayPause() } else { playSongs(shown, from: song, model: model) }
                 } playNext: {
                     if let queued = song.queued { model.enqueue(queued, next: true) }
@@ -569,8 +575,13 @@ struct AlbumView: View {
 
     @ViewBuilder
     private func footer(_ all: [PageSong]) -> some View {
-        if all.isEmpty, !loading {
-            Text("No songs from this album are saved on this iPhone.")
+        if all.isEmpty, loading, isPlaylistLink {
+            ProgressView("Opening the playlist…")
+                .tint(.white)
+                .foregroundStyle(.white.opacity(0.8))
+                .padding()
+        } else if all.isEmpty, !loading, !(isPlaylistLink && problem != nil) {
+            Text(isPlaylistLink ? "This playlist has no songs that can be played." : "No songs from this album are saved on this iPhone.")
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.6))
                 .padding()
@@ -592,7 +603,11 @@ struct AlbumView: View {
 
     @ViewBuilder
     private var artistLine: some View {
-        if artists.count == 1, let one = artists.first {
+        if isPlaylist {
+            Text(artists.map(\.name).joined(separator: ", "))
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.8))
+        } else if artists.count == 1, let one = artists.first {
             Button(one.name) { openArtist(one) }
                 .buttonStyle(.plain)
                 .font(.body)
@@ -660,7 +675,10 @@ struct AlbumView: View {
         defer { loading = false }
         if let local = songs.first?.saved, let image = PageImages.local(local.artworkURL) { show(image) }
         do {
-            page = try await model.reach { try await $0.album(title: title, artist: artist, id: id, song: song, duration: duration) }.answer
+            page = try await model.reach { client in
+                if isPlaylistLink { return try await client.playlist(id: id ?? "") }
+                return try await client.album(title: title, artist: artist, id: id, song: song, duration: duration)
+            }.answer
             problem = nil
         } catch {
             problem = ServerClient.describe(error)
@@ -674,7 +692,7 @@ struct AlbumView: View {
     /// The animated cover, from Caches or the computer. Reduce Motion keeps the still one.
     private func loadMotion() async {
         let name = page?.title ?? title
-        guard !reduceMotion, page != nil, let by = artists.first?.name,
+        guard !reduceMotion, page != nil, !isPlaylist, let by = artists.first?.name,
               let file = AlbumMotionCache.url(album: name, artist: by) else { return }
         if !Library.exists(file) {
             // A single without an animated cover from Apple gets its song's Spotify canvas.

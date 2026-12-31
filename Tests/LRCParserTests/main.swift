@@ -95,12 +95,13 @@ let shown = LRCParser.display(LRCParser.parse("""
 [00:20.00]
 [00:30.00]Last (one) here
 """))
-check(shown.map(\.text) == ["", "Monday, yeah", "Hey", "Fast line", "Next", "", "Last (one) here"], "display: \(shown.map(\.text))")
+check(shown.map(\.text) == ["", "Monday, yeah", "Hey", "Fast line", "Next", "", "Last here"], "display: \(shown.map(\.text))")
 check(shown.map(\.id) == Array(shown.indices), "display ids are positions")
 check(shown[0].time == 0 && shown[0].pauseEnd == 11.6, "pause before the first line")
 check(shown[1].backgroundText == "Whoa" && shown[1].background.isEmpty, "adlib without word times, capitalized")
 check(shown[3].words.map(\.text) == ["Fast ", "line "] && shown[3].background.map(\.text) == ["Uh-", "uh"], "adlib words: \(shown[3])")
 check(close(shown[3].background[0].start, 16.3) && close(shown[3].end ?? 0, 17), "overlapping adlib times")
+check(shown[6].backgroundText == "One", "an adlib in the middle of a line")
 check(shown[5].pauseEnd == 30 && close(shown[5].time, 17), "pause between lines: \(shown[5])")
 check(LRCParser.currentIndex(of: shown, at: 16.45) == 3, "a line stays until its last word ends")
 check(LRCParser.currentIndex(of: shown, at: 16.56) == 4 && LRCParser.stillSung(in: shown, before: 4, at: 16.56) == [3], "overlapping lines")
@@ -130,13 +131,44 @@ let voices = LRCParser.display(LRCParser.parse("""
 [00:20.00]Verse 1: Words of the verse
 [00:22.00]<00:22.000>Pre-Chorus <00:22.400>2: <00:22.800>sing<00:23.000>
 """))
-check(voices.map(\.text) == ["", "Main line here", "Did you see", "That it is a song", "Yes right", "(Yeah) back to me",
+check(voices.map(\.text) == ["", "Main line here", "Did you see", "That it is a song", "Yes right", "Back to me",
                              "Ooh ahh", "Words of the verse", "sing"], "other voices: \(voices.map(\.text))")
 check(voices.map(\.otherVoice) == [false, false, true, true, true, false, true, false, false], "other voice flags")
+check(voices[5].backgroundText == "Yeah", "an adlib before the words")
 check(voices[6].words.map(\.text) == ["Ooh ", "ahh"], "brackets leave the word times: \(voices[6].words)")
 check(voices[8].words.map(\.text) == ["sing"], "a section label leaves its words: \(voices[8].words)")
 let unclosed = LRCParser.display(LRCParser.parse((0..<12).map { "[00:\(String(format: "%02d", $0 * 2)).00]\($0 == 0 ? "(" : "")line \($0)" }.joined(separator: "\n")))
 check(unclosed.filter(\.otherVoice).count == 9, "a bracket that never closes covers a few lines only: \(unclosed.filter(\.otherVoice).count)")
+
+// Brackets anywhere in a line are adlibs, with their own times; the main words close up around them.
+let inner = LRCParser.display(LRCParser.parse("""
+[00:01.00]<00:01.000>Take <00:01.200>a <00:01.400>seat, <00:01.600>won't <00:01.800>you? <00:02.000>(Yeah) <00:02.300>Look <00:02.500>around<00:03.000>
+[00:04.00]<00:04.000>(Hey) <00:04.300>on <00:04.500>your <00:04.700>way, <00:04.900>friend <00:05.100>(what?), <00:05.300>she <00:05.500>said (no <00:05.700>way)<00:06.000>
+[00:07.00]On your way, friend (what?), she said (no)
+"""))
+check(inner.map(\.text) == ["Take a seat, won't you? Look around", "On your way, friend, she said", "On your way, friend, she said"],
+      "words around adlibs: \(inner.map(\.text))")
+check(inner.map(\.backgroundText) == ["Yeah", "Hey What? No way", "What? No"], "adlibs in a line: \(inner.map(\.backgroundText))")
+check(inner[0].words.map(\.text) == ["Take ", "a ", "seat, ", "won't ", "you? ", "Look ", "around"] && close(inner[0].background[0].start, 2)
+      && close(inner[0].words[5].start, 2.3), "times around an adlib: \(inner[0])")
+check(inner[1].words.map(\.text) == ["On ", "your ", "way, ", "friend, ", "she ", "said "], "a loose comma: \(inner[1].words.map(\.text))")
+check(inner[1].background.map(\.text) == ["Hey ", "What? ", "No ", "way"], "adlib words: \(inner[1].background.map(\.text))")
+check(inner.allSatisfy { LRCParser.times(of: $0.text.components(separatedBy: " "), in: $0.words) != nil || $0.words.isEmpty },
+      "the text and its words have the same letters")
+
+// A word repeated after hyphens wraps there, and a very long word between syllables.
+func syllables(_ texts: [String]) -> [LyricWord] {
+    texts.enumerated().map { LyricWord(text: $0.element, start: Double($0.offset), end: Double($0.offset) + 1) }
+}
+check(LRCParser.wrapGroups(syllables(["Bra-", "vo-", "vo-", "vo ", "now"])).map { $0.map(\.text) } == [["Bra-"], ["vo-"], ["vo-"], ["vo "], ["now"]],
+      "hyphens may end a row")
+check(LRCParser.wrapGroups(syllables(["super", "cali", "fragi", "listic", "expi"])).map(\.count) == [3, 2], "a long word breaks between syllables")
+
+// Sung Spanish, written out for the on-device translation only.
+check(SpanishSlang.written("Se va con to' los que andan pa' la calle") == "Se va con todo los que andan para la calle", "short forms")
+check(SpanishSlang.written("Después de lo' partie', to'a la noche") == "Después de los parties, toda la noche", "a dropped s")
+check(SpanishSlang.written("Ya he llegao, Na’ de na’") == "Ya he llegado, Nada de nada", "a dropped d, and capitals")
+check(SpanishSlang.written("Bilbao y cacao") == "Bilbao y cacao", "words that really end that way")
 
 // Kugou: full-width brackets, part labels, and a bracket whose opening the first time round is missing.
 let kugou = LRCParser.display(LRCParser.parse("""

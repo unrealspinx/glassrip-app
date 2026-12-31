@@ -27,6 +27,9 @@ struct SearchTab: View {
 
     private var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var isLink: Bool { TrackID.looksLikeLink(text) }
+    /// The playlist a pasted link names, and whether the link names a song in it too.
+    private var playlist: String? { isLink ? TrackID.playlistID(in: TrackID.normalizedLink(text)) : nil }
+    private var isOnlyPlaylist: Bool { playlist != nil && TrackID.key(for: TrackID.normalizedLink(text)) == nil }
     /// What the results belong to: the text and where it was looked for.
     private var request: String { source.rawValue + "\n" + text }
     private var recentList: [String] { recent.components(separatedBy: "\n").filter { !$0.isEmpty } }
@@ -34,6 +37,7 @@ struct SearchTab: View {
     /// The song most likely to be tapped next: a pasted link, or the first result not saved yet.
     private var lookAheadLink: String? {
         if isLink {
+            guard !isOnlyPlaylist else { return nil }
             let link = TrackID.normalizedLink(text)
             return model.track(forKey: model.key(forLink: link)) == nil ? link : nil
         }
@@ -61,7 +65,8 @@ struct SearchTab: View {
                     }
                 }
                 if isLink {
-                    linkSection
+                    if let playlist { playlistSection(playlist) }
+                    if !isOnlyPlaylist { linkSection }
                 } else if text.isEmpty {
                     recentSection
                 } else {
@@ -100,6 +105,31 @@ struct SearchTab: View {
 
     // MARK: Sections
 
+    private func playlistSection(_ id: String) -> some View {
+        Section {
+            NavigationLink(value: MusicPage.playlist(id: id)) {
+                HStack(spacing: 12) {
+                    Image(systemName: "music.note.list")
+                        .font(.title)
+                        .foregroundStyle(.tint)
+                        .frame(width: 40)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Open Playlist")
+                            .font(.body.weight(.semibold))
+                        Text("All its songs, from YouTube Music")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 44)
+            }
+            .disabled(!hasServer)
+        } footer: {
+            if isOnlyPlaylist { Text("A private playlist can't be opened. Set it to Unlisted or Public in YouTube Music first.") }
+        }
+    }
+
     private var linkSection: some View {
         let key = model.key(forLink: TrackID.normalizedLink(text))
         let saved = model.track(forKey: key) != nil
@@ -127,7 +157,7 @@ struct SearchTab: View {
             .buttonStyle(.plain)
             .disabled(!hasServer && !saved)
         } footer: {
-            Text("One track from JioSaavn, YouTube, YouTube Music or Spotify. Tidal links are accepted, but the server can't stream them yet.")
+            Text("One track from JioSaavn, YouTube, YouTube Music or Spotify, or a YouTube Music playlist. Tidal links are accepted, but the server can't stream them yet.")
         }
     }
 
@@ -355,7 +385,9 @@ struct SearchTab: View {
     }
 
     private func submit() {
-        if isLink {
+        if isOnlyPlaylist, let playlist {
+            path.append(.playlist(id: playlist))
+        } else if isLink {
             model.playLink(text)
         } else if !text.isEmpty {
             remember(text)

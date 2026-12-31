@@ -55,16 +55,11 @@ struct ContentView: View {
             if phase == .active { Task { await model.route.refresh() } }
         }
         .onOpenURL(perform: offerPairing)
-        .alert("Use This Computer Away from Home?", isPresented: isPairing, presenting: pairing) { offer in
-            Button("Use") {
-                model.route.pair(offer)
-                showSettings = true
-                Task { await model.checkServer() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { offer in
-            Text("When your computer's address at home doesn't answer, GlassRip will use \(offer.host). Continue only if you scanned this code from GlassRip on your own computer.")
-        }
+        .modifier(PairingQuestion(offer: $pairing) { offer in
+            model.route.pair(offer)
+            showSettings = true
+            Task { await model.checkServer() }
+        })
         .onChange(of: model.request != nil && model.request?.failure == nil) { _, preparing in
             // Spotify tracks can take half a minute to prepare with nothing playing; auto-lock would suspend the app.
             UIApplication.shared.isIdleTimerDisabled = preparing
@@ -84,10 +79,6 @@ struct ContentView: View {
     private func openPlayer(_ panel: NowPlayingView.Panel) {
         openPanel = panel
         showPlayer = true
-    }
-
-    private var isPairing: Binding<Bool> {
-        Binding(get: { pairing != nil }, set: { if !$0 { pairing = nil } })
     }
 
     /// The code from GlassRip on the computer was scanned with the Camera.
@@ -794,7 +785,7 @@ struct RemoteArtwork: View {
                 return
             }
             image = nil
-            guard let client, let data = try? await client.data(path: path), let raw = UIImage(data: data) else { return }
+            guard let raw = await PageImages.fetch(path, client: client) else { return }
             let loaded = await raw.byPreparingForDisplay() ?? raw  // decoded away from the main thread
             guard !Task.isCancelled else { return }
             Self.cache.setObject(loaded, forKey: path as NSString)

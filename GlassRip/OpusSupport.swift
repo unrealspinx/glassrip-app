@@ -25,3 +25,22 @@ enum OpusSupport {
         get async { await check.value }
     }
 }
+
+/// The format and rate songs come in, chosen in Settings. The raw value is what /resolve calls "audio".
+enum StreamFormat: String, CaseIterable, Identifiable {
+    case opus, opusHigh = "opus-high", aac
+
+    static let storageKey = "streamFormat"
+    static var chosen: StreamFormat {
+        StreamFormat(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .opus
+    }
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .opus: "Opus · 70 kbps"
+        case .opusHigh: "Opus · 130 kbps"
+        case .aac: "AAC · 128 kbps"
+        }
+    }
+}

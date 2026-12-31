@@ -18,6 +18,9 @@ struct LyricLineView: View {
     private static let unsung = 0.5  // how bright the words still to come are
     private static let font = Font.largeTitle.bold()
     private static let adlibFont = Font.title2.bold()
+    /// The room between two words, about a quarter of the letters' size.
+    @ScaledMetric(relativeTo: .largeTitle) private var wordGap: CGFloat = 8.5
+    @ScaledMetric(relativeTo: .title2) private var adlibGap: CGFloat = 5.5
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -76,7 +79,7 @@ struct LyricLineView: View {
         VStack(alignment: side, spacing: 4) {
             lyric(at: time)
             if !line.background.isEmpty {
-                flow(line.background, at: time).font(Self.adlibFont).opacity(0.75)
+                flow(line.background, gap: adlibGap, at: time).font(Self.adlibFont).opacity(0.75)
             } else if !line.backgroundText.isEmpty {
                 Text(line.backgroundText).font(Self.adlibFont).opacity(0.75)
             }
@@ -104,26 +107,26 @@ struct LyricLineView: View {
         } else if line.words.isEmpty {
             Text(line.text).font(Self.font)
         } else {
-            flow(line.words, at: time).font(Self.font)
+            flow(line.words, gap: wordGap, at: time).font(Self.font)
         }
     }
 
-    private func flow(_ words: [LyricWord], at time: Double?) -> some View {
+    /// The layout puts the room between words itself. A space at the end of a text isn't always drawn: on lines
+    /// that end at the right it stuck words together.
+    private func flow(_ words: [LyricWord], gap: CGFloat, at time: Double?) -> some View {
         WordFlow(spacing: 0, lineSpacing: 0, trailing: line.otherVoice) {
             ForEach(Array(LRCParser.wrapGroups(words).enumerated()), id: \.offset) { _, group in
+                let endsWord = group.last?.text.hasSuffix(" ") == true
                 HStack(spacing: 0) {
                     ForEach(Array(group.enumerated()), id: \.offset) { _, word in
-                        text(Self.keepingLastSpace(word.text), fill: fill(at: time, word.start, word.end))
+                        text(word.text.trimmingCharacters(in: .whitespaces), fill: fill(at: time, word.start, word.end))
                     }
                 }
+                .lineLimit(group.count > 1 ? 1 : nil)  // syllables wider than the row get smaller instead of breaking
+                .minimumScaleFactor(group.count > 1 ? 0.4 : 1)
+                .layoutValue(key: GapAfter.self, value: endsWord ? gap : 0)
             }
         }
-    }
-
-    /// A plain space at the end of a text takes no room; a non-breaking one does.
-    private static func keepingLastSpace(_ text: String) -> String {
-        guard text.hasSuffix(" ") else { return text }
-        return String(text.dropLast()) + "\u{00A0}"
     }
 
     /// How much of a word has been sung, 0 to 1. Words without a time count as sung.
@@ -181,6 +184,11 @@ struct PauseDots: View {
     }
 }
 
+/// The room `WordFlow` leaves after a word, unless it ends its row.
+private struct GapAfter: LayoutValueKey {
+    static let defaultValue: CGFloat = 0
+}
+
 /// Lays words out left to right (right to left for Arabic) and wraps them, keeping each reading under its word.
 struct WordFlow: Layout {
     var spacing: CGFloat = 10
@@ -194,16 +202,16 @@ struct WordFlow: Layout {
         for subview in subviews {
             let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
             if x > 0, x + size.width > width { y += rowHeight + lineSpacing; x = 0; rowHeight = 0 }
-            x += size.width + spacing
+            widest = max(widest, x + size.width)
+            x += size.width + spacing + subview[GapAfter.self]
             rowHeight = max(rowHeight, size.height)
-            widest = max(widest, x - spacing)
         }
         return CGSize(width: min(widest, width), height: y + rowHeight)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         // The rows first, so each can start where its width puts it.
-        var rows: [[(index: Int, size: CGSize)]] = [[]]
+        var rows: [[(index: Int, size: CGSize, gap: CGFloat)]] = [[]]
         var used: CGFloat = 0
         for index in subviews.indices {
             let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
@@ -211,18 +219,19 @@ struct WordFlow: Layout {
                 rows.append([])
                 used = 0
             }
-            rows[rows.count - 1].append((index, size))
-            used += size.width + spacing
+            let gap = spacing + subviews[index][GapAfter.self]
+            rows[rows.count - 1].append((index, size, gap))
+            used += size.width + gap
         }
         var y = bounds.minY
         for row in rows where !row.isEmpty {
-            let width = row.reduce(0) { $0 + $1.size.width } + spacing * CGFloat(row.count - 1)
+            let width: CGFloat = row.reduce(0) { $0 + $1.size.width + $1.gap } - (row.last?.gap ?? 0)
             var x = trailing ? bounds.maxX - width : bounds.minX
             for item in row {
                 // A little extra width, so rounding can't push a word's last letter onto a second line.
                 subviews[item.index].place(at: CGPoint(x: x, y: y),
                                            proposal: ProposedViewSize(width: item.size.width + 0.5, height: item.size.height))
-                x += item.size.width + spacing
+                x += item.size.width + item.gap
             }
             y += (row.map(\.size.height).max() ?? 0) + lineSpacing
         }
@@ -291,6 +300,30 @@ enum LyricsTranslations {
     }
     static func cached(_ key: String) -> [String: String]? { cache[key] }
     static func store(_ translations: [String: String], for key: String) { cache[key] = translations }
+
+    /// The translation that came with the lyrics, when there is one in the phone's language: each line's text and
+    /// its meaning, matched by the lines' times. A line shown in two parts has its meaning under the last one.
+    static func written(_ all: [String: String]?, for lines: [LyricLine]) -> [String: String] {
+        let own = target
+        let code = (all ?? [:]).keys.sorted().first { key in
+            let language = Locale.Language(identifier: key)
+            return language.languageCode == own.languageCode && language.script == own.script
+        }
+        guard let code, let text = all?[code] else { return [:] }
+        var meanings: [Int: String] = [:]
+        for line in LRCParser.parse(text) { meanings[Int((line.time * 1000).rounded())] = line.text }
+        var found: [String: String] = [:]
+        for line in lines where !line.text.isEmpty {
+            guard var meaning = meanings[Int((line.time * 1000).rounded())] else { continue }
+            if !line.backgroundText.isEmpty {  // its brackets are shown apart, untranslated
+                let main = meaning.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+                if main.contains(where: \.isLetter) { meaning = main }
+            }
+            if !meaning.isEmpty, meaning.caseInsensitiveCompare(line.text) != .orderedSame { found[line.text] = meaning }
+        }
+        return found
+    }
 
     /// Whether the phone can translate this language (a code such as "ja") into its own, and whether the
     /// language pack is already there.

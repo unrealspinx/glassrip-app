@@ -11,6 +11,11 @@ struct SettingsView: View {
     @State private var usage: Library.Usage?
     @AppStorage("blurAnimatedCover") private var blurAnimatedCover = true
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
+    @AppStorage(StreamFormat.storageKey) private var format = StreamFormat.opus.rawValue
+    @State private var scanning = false
+    /// Scanned here: asked about once the camera has closed.
+    @State private var scanned: ServerRoute.Pairing?
+    @State private var pairing: ServerRoute.Pairing?
 
     var body: some View {
         NavigationStack {
@@ -38,10 +43,11 @@ struct SettingsView: View {
                     SecureField("Online key", text: $onlineKey, prompt: Text("Key: none yet, scan the code"))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    Button("Scan QR…", systemImage: "qrcode.viewfinder") { scanning = true }
                 } header: {
                     Text("Away from home")
                 } footer: {
-                    Text("In GlassRip on your computer, choose Away from Home, then scan its code with the Camera to fill these in. GlassRip uses this address only when the one above doesn't answer. No VPN is needed.")
+                    Text("In GlassRip on your computer, choose Away from Home, then scan its code here to fill these in. GlassRip uses this address only when the one above doesn't answer. No VPN is needed.")
                 }
 
                 Section {
@@ -111,7 +117,20 @@ struct SettingsView: View {
                 } header: {
                     Text("Lossless")
                 } footer: {
-                    Text("Songs play in Opus unless you turn on Lossless in a song's ··· menu while it plays. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger, so choose which networks may use it.")
+                    Text("Songs play in the format below unless you turn on Lossless in a song's ··· menu while it plays. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger, so choose which networks may use it.")
+                }
+
+                Section {
+                    Picker("Format", selection: $format) {
+                        ForEach(StreamFormat.allCases) { Text($0.title).tag($0.rawValue) }
+                    }
+                    if let playing = model.player.formatText {
+                        LabeledContent("Playing now", value: playing)
+                    }
+                } header: {
+                    Text("Opus and AAC")
+                } footer: {
+                    Text("Applies to the next song you play; songs already saved stay as they are. Both come as M4A files. The rates are typical: each song's own is at the end of its ··· menu. A song without an Opus version comes in AAC.")
                 }
 
                 Section {
@@ -155,6 +174,16 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .sheet(isPresented: $scanning, onDismiss: {
+                pairing = scanned
+                scanned = nil
+            }) {
+                QRScannerView { scanned = $0 }
+            }
+            .modifier(PairingQuestion(offer: $pairing) { offer in
+                model.route.pair(offer)
+                Task { await model.checkServer() }
+            })
             .task { usage = Library.usage(keeping: model.keysInUse) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
