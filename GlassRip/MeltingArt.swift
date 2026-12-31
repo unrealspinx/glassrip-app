@@ -20,7 +20,13 @@ enum ArtFlow {
             return true
         }
         guard drawn else { return nil }
-        return black((0..<columns).map { SIMD3(Float(pixels[$0 * 4]), Float(pixels[$0 * 4 + 1]), Float(pixels[$0 * 4 + 2])) })
+        var edge: [SIMD3<Float>] = []
+        for column in 0..<columns {
+            let at = column * 4
+            let red = Float(pixels[at]), green = Float(pixels[at + 1]), blue = Float(pixels[at + 2])
+            edge.append(SIMD3<Float>(red, green, blue))
+        }
+        return black(edge)
     }
 
     /// The bottom edge of a video frame (BGRA).
@@ -37,7 +43,8 @@ enum ArtFlow {
             for y in first...last {
                 for x in (column * width / columns)..<((column + 1) * width / columns) {
                     let at = y * stride + x * 4
-                    sum += SIMD3(Float(bytes[at + 2]), Float(bytes[at + 1]), Float(bytes[at]))
+                    let red = Float(bytes[at + 2]), green = Float(bytes[at + 1]), blue = Float(bytes[at])
+                    sum += SIMD3<Float>(red, green, blue)
                     count += 1
                 }
             }
@@ -84,7 +91,9 @@ struct MeltingStill: Equatable {
             return
         }
         flow = ArtFlow.image(from: edge)
-        light = edge.reduce(0.0) { $0 + 0.2126 * Double($1.x) + 0.7152 * Double($1.y) + 0.0722 * Double($1.z) } / Double(edge.count) / 255
+        var total: Float = 0
+        for color in edge { total += 0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z }
+        light = Double(total) / Double(edge.count) / 255
     }
 
     /// The first frame of an animated cover.

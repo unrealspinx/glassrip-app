@@ -103,11 +103,11 @@ struct Track: Identifiable, Hashable {
 
     /// Worth asking the computer again: something is missing and it hasn't looked in the last week.
     /// Lyrics and animated artwork that don't exist yet rarely appear within days. Songs saved before
-    /// word-by-word lyrics are always asked for once more.
+    /// word-by-word lyrics are always asked for once more; lyrics timed only by line count as missing.
     var needsDetails: Bool {
         guard isSaved else { return false }
         if lrcURL != nil, info.wordSync == nil { return true }
-        guard !hasAllDetails else { return false }
+        guard !hasAllDetails || (lrcURL != nil && info.wordSync != true) else { return false }
         guard let checked = info.detailsChecked else { return true }
         return Date.now.timeIntervalSince(checked) > 7 * 24 * 3600
     }
