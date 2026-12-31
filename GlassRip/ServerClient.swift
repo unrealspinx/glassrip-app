@@ -291,6 +291,7 @@ struct ServerClient {
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
         if await OpusSupport.playable { body["audio"] = StreamFormat.chosen.rawValue }  // AAC when the iPhone can't play Opus
+        if AudioQuality.wantsAtmos { body["atmos"] = true }  // the music folder's Dolby Atmos file, if one matches
         if LosslessPolicy.isChosen(TrackID.key(for: link)), LosslessPolicy.allowedNow {
             body["lossless"] = true  // the music folder's file, if one matches, or a source's
             if let codec = LosslessPolicy.codec { body["losslessCodec"] = codec }  // servers that send one format ignore it

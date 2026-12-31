@@ -34,6 +34,12 @@ struct AudioQuality: Codable, Hashable {
     var label: String?
     /// "Hi-Res Lossless, 24-bit, 96 kilohertz", for VoiceOver.
     var spokenLabel: String?
+    /// Dolby Atmos, which only the computer can tell from ordinary surround. Not lossless.
+    var atmos: Bool?
+
+    /// The Dolby Atmos switch in Audio Quality, on unless turned off.
+    static let atmosKey = "dolbyAtmos"
+    static var wantsAtmos: Bool { UserDefaults.standard.object(forKey: atmosKey) as? Bool ?? true }
 
     /// The badge to show: only for audio measured as lossless.
     var losslessBadge: String? {
@@ -148,7 +154,7 @@ struct AudioQuality: Codable, Hashable {
 
     static func name(_ codec: String?) -> String? {
         guard let codec, !codec.isEmpty else { return nil }
-        return ["flac": "FLAC", "alac": "ALAC", "aac": "AAC", "opus": "Opus", "mp3": "MP3", "vorbis": "Vorbis"][codec] ?? codec.uppercased()
+        return ["flac": "FLAC", "alac": "ALAC", "aac": "AAC", "opus": "Opus", "mp3": "MP3", "vorbis": "Vorbis", "eac3": "Dolby Digital Plus"][codec] ?? codec.uppercased()
     }
 }
 
@@ -174,5 +180,6 @@ extension AudioQuality {
         detail = try? c.decodeIfPresent(String.self, forKey: .detail)
         label = try? c.decodeIfPresent(String.self, forKey: .label)
         spokenLabel = try? c.decodeIfPresent(String.self, forKey: .spokenLabel)
+        atmos = try? c.decodeIfPresent(Bool.self, forKey: .atmos)
     }
 }

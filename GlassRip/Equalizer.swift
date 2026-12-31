@@ -58,7 +58,12 @@ final class Equalizer {
 
     /// The processing for one song. Nil when its audio track can't be read.
     nonisolated static func mix(for asset: AVAsset) async -> AVAudioMix? {
-        guard let track = try? await asset.loadTracks(withMediaType: .audio).first, let tap = EqualizerTap.make() else { return nil }
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first else { return nil }
+        // Processing surround sound would lose Dolby Atmos, so it plays untouched
+        let format = try? await track.load(.formatDescriptions).first
+        let id = format.flatMap { CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mFormatID }
+        if id == kAudioFormatEnhancedAC3 || id == kAudioFormatAC3 { return nil }
+        guard let tap = EqualizerTap.make() else { return nil }
         let parameters = AVMutableAudioMixInputParameters(track: track)
         parameters.audioTapProcessor = tap
         let mix = AVMutableAudioMix()

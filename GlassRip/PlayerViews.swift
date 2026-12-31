@@ -239,14 +239,18 @@ struct LosslessBadge: View {
     @ScaledMetric(relativeTo: .caption2) private var textSize: CGFloat = 11
 
     var body: some View {
-        if let badge = quality.losslessBadge {
+        if let badge = quality.shownBadge {
             Button(action: onTap) {
                 HStack(spacing: 3) {
-                    LosslessMarkView(width: textSize * 1.5, height: textSize * 0.9)
-                    Text(badge)
-                        .font(.system(size: textSize, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize()
+                    if quality.atmos == true {
+                        AtmosMarkView(height: textSize)
+                    } else {
+                        LosslessMarkView(width: textSize * 1.5, height: textSize * 0.9)
+                        Text(badge)
+                            .font(.system(size: textSize, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
@@ -279,8 +283,10 @@ enum LosslessIcon {
 /// LosslessMark.txt when a build adds one (a width, a height, then M x y, L x y, C x1 y1 x2 y2 x y and Z);
 /// otherwise it is a coil of three loops.
 struct LosslessMark: Shape {
-    static let outline: (path: Path, size: CGSize)? = {
-        guard let url = Bundle.main.url(forResource: "LosslessMark", withExtension: "txt"),
+    static let outline = load("LosslessMark")
+
+    static func load(_ name: String) -> (path: Path, size: CGSize)? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         var parts = text.split(whereSeparator: \.isWhitespace).map(String.init)[...]
         func number() -> CGFloat? { parts.popFirst().flatMap(Double.init).map { CGFloat($0) } }
@@ -306,7 +312,7 @@ struct LosslessMark: Shape {
             }
         }
         return (path, CGSize(width: width, height: height))
-    }()
+    }
 
     /// A prolate cycloid: arches over the top, a small loop at the bottom between them.
     private static let coil: Path = {
@@ -338,6 +344,33 @@ struct LosslessMark: Shape {
     private static func lineWidth(_ height: CGFloat) -> CGFloat { max(1, height * 0.1) }
 }
 
+/// The Dolby Atmos wordmark from the app's AtmosMark.txt, when a build adds one; otherwise its name in words.
+struct AtmosMarkView: View {
+    let height: CGFloat
+    private static let outline = LosslessMark.load("AtmosMark")
+
+    var body: some View {
+        if let (path, size) = Self.outline {
+            AtmosShape(outline: path, size: size)
+                .fill(style: FillStyle(eoFill: true))  // the letters have holes
+                .frame(width: height * size.width / size.height, height: height)
+        } else {
+            Text("Dolby Atmos").font(.system(size: height, weight: .semibold)).lineLimit(1).fixedSize()
+        }
+    }
+}
+
+private struct AtmosShape: Shape {
+    let outline: Path
+    let size: CGSize
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width / size.width, rect.height / size.height)
+        let move = CGAffineTransform(translationX: rect.midX - size.width * scale / 2, y: rect.midY - size.height * scale / 2)
+        return outline.applying(CGAffineTransform(scaleX: scale, y: scale).concatenating(move))
+    }
+}
+
 struct LosslessMarkView: View {
     let width: CGFloat
     let height: CGFloat
@@ -356,14 +389,16 @@ struct AudioQualityCard: View {
     // corners concentric with them, the text 14 pt further in.
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LosslessMarkView(width: 60, height: 36)
+            Group {
+                if quality.atmos == true { AtmosMarkView(height: 30) } else { LosslessMarkView(width: 60, height: 36) }
+            }
                 .foregroundStyle(.white.opacity(0.62))  // gray, as in Apple Music
                 .frame(maxWidth: .infinity)
                 .padding(.top, 23)
                 .padding(.bottom, 35)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(quality.losslessBadge ?? "Audio Quality")
+                Text(quality.shownBadge ?? "Audio Quality")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .accessibilityAddTraits(.isHeader)
@@ -411,6 +446,7 @@ struct AudioQualitySettingsView: View {
     let codecs: [String]
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
     @AppStorage(LosslessPolicy.codecKey) private var codec = LosslessPolicy.automatic
+    @AppStorage(AudioQuality.atmosKey) private var atmos = true
     @State private var choosing = false
     @Environment(\.dismiss) private var dismiss
 
@@ -449,6 +485,13 @@ struct AudioQualitySettingsView: View {
                 .listRowBackground(Color.white.opacity(0.08))
 
                 Section {
+                    Toggle("Dolby Atmos", isOn: $atmos)
+                } footer: {
+                    Text("Plays the Dolby Atmos file in your computer's music folder when there is one. Applies to songs you haven't saved yet. The equalizer is off for them.")
+                }
+                .listRowBackground(Color.white.opacity(0.08))
+
+                Section {
                     if codecs.count > 1 {
                         Picker("Format", selection: $codec) {
                             Text("Automatic").tag(LosslessPolicy.automatic)
@@ -479,9 +522,13 @@ struct AudioQualitySettingsView: View {
 }
 
 extension AudioQuality {
+    /// "Dolby Atmos", "Lossless" or "Hi-Res Lossless"; nil when the player shows no badge.
+    var shownBadge: String? { atmos == true ? "Dolby Atmos" : losslessBadge }
+
     /// "24-bit/176.4 kHz ALAC", as Apple Music writes it.
     var formatLine: String? {
         let codec = Self.name(codec)
+        if atmos == true { return codec }  // the card's title already says Dolby Atmos
         let parts = [detail, codec == detail ? nil : codec].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
@@ -547,7 +594,7 @@ struct PlaybackScrubber: View {
                 .accessibilityHidden(true)
                 if player.isBuffering {
                     Text("Loading…").accessibilityHidden(true)
-                } else if let quality = player.shownQuality, quality.losslessBadge != nil {
+                } else if let quality = player.shownQuality, quality.shownBadge != nil {
                     LosslessBadge(quality: quality, onTap: { onQualityTap(quality) }, highlighted: qualityShown)
                 }
             }
