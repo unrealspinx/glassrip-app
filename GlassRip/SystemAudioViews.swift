@@ -167,6 +167,7 @@ final class SystemVolume: UIView, UIGestureRecognizerDelegate {
     func set(_ value: Double) {
         guard let slider else {
             Diagnostics.log("volume: iOS gave no slider")
+            changed?(Double(AVAudioSession.sharedInstance().outputVolume), false)  // never show a volume that isn't set
             return
         }
         slider.setValue(Float(value), animated: false)
@@ -203,7 +204,8 @@ final class SystemVolume: UIView, UIGestureRecognizerDelegate {
             changed?(value, true)
             set(value)
         default:
-            changed?(min(max(start + x / width, 0), 1), false)
+            let value = slider == nil ? at : min(max(start + x / width, 0), 1)
+            changed?(value, false)
         }
     }
 
