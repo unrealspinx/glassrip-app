@@ -115,6 +115,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        EqualizerView()
+                    } label: {
+                        LabeledContent {
+                            Text(Equalizer.shared.isOn ? (Equalizer.shared.preset?.rawValue ?? "Custom") : "Off")
+                        } label: {
+                            Label("Equalizer", systemImage: "slider.vertical.3")
+                        }
+                    }
+                } header: {
+                    Text("Sound")
+                }
+
+                Section {
                     Toggle("Blur Animated Covers", isOn: $blurAnimatedCover)
                 } header: {
                     Text("Player")
@@ -139,16 +153,6 @@ struct SettingsView: View {
                 } footer: {
                     Text("Songs you stream aren't kept. Choose Download in the player's ··· menu to save one, and it plays without the computer. Delete songs in the Library. Clearing removes streamed songs you didn't download; the song playing now and transfers still arriving stay.")
                 }
-
-                Section("If it can't connect") {
-                    Label("Start the GlassRip server on the computer and keep it running.", systemImage: "terminal")
-                    Label("Use the same Wi-Fi network on both devices.", systemImage: "wifi")
-                    Label("Allow GlassRip in Settings › Privacy & Security › Local Network.", systemImage: "lock.shield")
-                    Label("Allow Python through the computer's firewall on private networks.", systemImage: "network")
-                    Label("If a VPN is on, enable its local network sharing or turn it off.", systemImage: "point.3.connected.trianglepath.dotted")
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
             }
             .navigationTitle("Settings")
             .task { usage = Library.usage(keeping: model.keysInUse) }

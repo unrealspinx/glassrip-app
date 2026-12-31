@@ -5,14 +5,81 @@ import SwiftUI
 
 /// The system AirPlay picker.
 struct AirPlayButton: UIViewRepresentable {
+    /// Another symbol is drawn over it: the button stays, without its own.
+    var symbolHidden = false
+
     func makeUIView(context: Context) -> AVRoutePickerView {
-        let view = AVRoutePickerView()
-        view.tintColor = UIColor.white.withAlphaComponent(0.65)
-        view.activeTintColor = .white
-        return view
+        AVRoutePickerView()
     }
 
-    func updateUIView(_ view: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ view: AVRoutePickerView, context: Context) {
+        view.tintColor = symbolHidden ? .clear : UIColor.white.withAlphaComponent(0.65)
+        view.activeTintColor = symbolHidden ? .clear : .white
+    }
+}
+
+/// Where the sound comes out now.
+struct AudioDevice: Equatable {
+    var name: String
+    /// Nil for the iPhone itself, which keeps the AirPlay symbol.
+    var symbol: String?
+
+    static var current: AudioDevice {
+        guard let port = AVAudioSession.sharedInstance().currentRoute.outputs.first else { return AudioDevice(name: "iPhone") }
+        let name = port.portName.lowercased()
+        let symbol: String
+        switch port.portType {
+        case .builtInSpeaker, .builtInReceiver: return AudioDevice(name: "iPhone")
+        case .carAudio: symbol = "car.fill"
+        case .airPlay: symbol = name.contains("homepod") ? "homepod.fill" : name.contains("tv") ? "appletv.fill" : "hifispeaker.fill"
+        case .HDMI: symbol = "tv"
+        case .headphones: symbol = "headphones"
+        default:
+            if name.contains("airpods max") { symbol = "airpodsmax" }
+            else if name.contains("airpods pro") { symbol = "airpodspro" }
+            else if name.contains("airpods") { symbol = "airpods" }
+            else if name.contains("speaker") || name.contains("jbl") || name.contains("boom") { symbol = "hifispeaker.fill" }
+            else if name.contains("car") { symbol = "car.fill" }
+            else { symbol = "headphones" }
+        }
+        return AudioDevice(name: port.portName, symbol: UIImage(systemName: symbol) == nil ? "headphones" : symbol)
+    }
+}
+
+/// The AirPlay button with the device playing now, like Apple Music's.
+struct AudioDeviceButton: View {
+    @State private var device = AudioDevice.current
+
+    var body: some View {
+        AirPlayButton(symbolHidden: device.symbol != nil)
+            .frame(width: 34, height: 34)
+            .scaleEffect(1.15)
+            .overlay {
+                if let symbol = device.symbol {
+                    Image(systemName: symbol)
+                        .font(.title3)
+                        .foregroundStyle(.white)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Playing on \(device.name)")
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                Text(device.name)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
+                    .offset(y: 11)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+                .receive(on: DispatchQueue.main)) { _ in device = .current }
+    }
 }
 
 /// Shows and sets the iPhone's volume, and follows the hardware buttons.

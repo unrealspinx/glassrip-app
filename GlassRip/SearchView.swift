@@ -156,7 +156,9 @@ struct SearchTab: View {
             Section {
                 ContentUnavailableView("Play anything", systemImage: "music.magnifyingglass",
                                        description: Text("Search for a song or paste a link. It plays as soon as your computer has it ready."))
+                    .listRowSeparator(.hidden)
             }
+            .listSectionSeparator(.hidden)
         }
     }
 

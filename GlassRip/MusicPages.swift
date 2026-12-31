@@ -8,11 +8,14 @@ import UIKit
 enum MusicPage: Hashable {
     case artist(name: String, id: String?, song: String?)
     case album(title: String, artist: String?, id: String?, song: String?, duration: Double?)
+    /// Every album or single of an artist.
+    case albums(title: String, artist: String, list: [AlbumSummary])
 
     var name: String {
         switch self {
         case .artist(let name, _, _): name
         case .album(let title, _, _, _, _): title
+        case .albums(let title, _, _): title
         }
     }
 
@@ -60,6 +63,8 @@ struct ArtistPage: Decodable {
     var cover: String?
     var bio: String?
     var signature: Signature?
+    /// The artist's name as they draw it, on a clear background.
+    var logo: String?
     var songs: [SearchResult]?
     var albums: [AlbumSummary]?
     var singles: [AlbumSummary]?
@@ -89,7 +94,17 @@ struct AlbumPage: Decodable {
     /// A few sentences about the album, from Wikipedia.
     var about: String?
     var tracks: [SearchResult]?
+    /// Songs that can't be played, listed in grey.
+    var missing: [MissingSong]?
     var share: String?
+}
+
+struct MissingSong: Decodable, Hashable {
+    var title: String
+    var artists: [String]?
+    var duration: Double?
+    var explicit: Bool?
+    var trackNumber: Int?
 }
 
 /// A song waiting to play after Play Next or Add to Queue: saved on this iPhone, or prepared by the computer.
@@ -141,6 +156,18 @@ struct PageSong: Identifiable {
 }
 
 extension PageSong {
+    init(missing song: MissingSong) {
+        id = "missing-\(song.trackNumber ?? 0)-\(song.title)"
+        title = song.title
+        artists = song.artists ?? []
+        duration = song.duration
+        explicit = song.explicit == true
+        number = song.trackNumber
+        artwork = nil
+        result = nil
+        saved = nil
+    }
+
     init(result: SearchResult, saved: Track?) {
         id = result.key
         title = result.displayTitle
@@ -191,6 +218,7 @@ enum Names {
 /// it (saved songs still play from the iPhone), otherwise from the library.
 @MainActor
 func playSongs(_ songs: [PageSong], from song: PageSong, model: AppModel) {
+    let songs = songs.filter { $0.queued != nil }  // not the ones listed in grey
     let results = songs.compactMap(\.result)
     if let result = song.result, results.count == songs.count {
         return model.play(result, in: results)
@@ -267,6 +295,25 @@ enum PageImages {
         guard let output = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
                                      bytesPerRow: width * 4, space: space, bitmapInfo: info)?.makeImage() else { return nil }
         return UIImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    /// An artist's logo. One drawn in dark ink becomes white, or it would vanish on the page.
+    static func logo(_ path: String?, client: ServerClient?) async -> UIImage? {
+        guard let image = await load(path, client: client), let source = image.cgImage else { return nil }
+        let side = 64
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var light = 0.0, ink = 0.0
+        for index in 0..<(side * side) {
+            let at = index * 4
+            light += 0.2126 * Double(pixels[at]) + 0.7152 * Double(pixels[at + 1]) + 0.0722 * Double(pixels[at + 2])
+            ink += Double(pixels[at + 3])
+        }
+        guard ink > 0, ink < Double(side * side) * 255 * 0.9 else { return nil }  // no clear background: not a logo
+        return light / ink < 0.4 ? image.withTintColor(.white, renderingMode: .alwaysOriginal) : image
     }
 
     static func local(_ url: URL?) -> UIImage? {
@@ -416,6 +463,8 @@ struct PageSongRow: View {
     let addToQueue: () -> Void
     @Environment(\.openPage) private var openPage
 
+    private var playable: Bool { song.queued != nil }
+
     private var albumPage: MusicPage? {
         guard allowAlbumLink else { return nil }
         if let result = song.result { return MusicPage.albumPage(of: result) }
@@ -470,27 +519,33 @@ struct PageSongRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(isCurrent ? (isPlaying ? "Pauses" : "Resumes") : "Plays this song")
+            .disabled(!playable)
+            .accessibilityHint(!playable ? "Not available to play" : isCurrent ? (isPlaying ? "Pauses" : "Resumes") : "Plays this song")
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
 
-            Menu {
-                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward", action: playNext)
-                Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward", action: addToQueue)
-                GoToButtons(album: albumPage, artists: artistPages) { openPage($0) }
-                if let saved = song.saved {
-                    ShareLink(item: saved.audioURL)
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("More for \(song.title)")
+            if playable { menu }
         }
+        .opacity(playable ? 1 : 0.4)
         .padding(.horizontal)
         .frame(minHeight: 56)
+    }
+
+    private var menu: some View {
+        Menu {
+            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward", action: playNext)
+            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward", action: addToQueue)
+            GoToButtons(album: albumPage, artists: artistPages) { openPage($0) }
+            if let saved = song.saved {
+                ShareLink(item: saved.audioURL)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityLabel("More for \(song.title)")
     }
 
     private var sameArtists: Bool {
@@ -606,7 +661,38 @@ struct MusicPageView: View {
             ArtistView(model: model, name: name, id: id, song: song)
         case .album(let title, let artist, let id, let song, let duration):
             AlbumView(model: model, title: title, artist: artist, id: id, song: song, duration: duration)
+        case .albums(let title, let artist, let list):
+            AlbumListView(model: model, title: title, artist: artist, list: list)
         }
+    }
+}
+
+/// Every album, or every single, of an artist.
+struct AlbumListView: View {
+    let model: AppModel
+    let title: String
+    let artist: String
+    let list: [AlbumSummary]
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 14, alignment: .top)], spacing: 18) {
+                ForEach(list) { album in
+                    NavigationLink(value: MusicPage.album(title: album.title, artist: artist, id: album.id, song: nil, duration: nil)) {
+                        AlbumTile(title: album.title, subtitle: [album.kind, album.year].compactMap { $0 }.joined(separator: " · "),
+                                  path: album.artwork, localArtwork: nil, client: model.client)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom, 30)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }
 

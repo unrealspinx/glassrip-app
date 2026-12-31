@@ -75,6 +75,7 @@ final class Player {
             Task { @MainActor in self?.interrupted(type: type, options: options) }
         })
         player.defaultRate = Float(speed)  // play() starts at this rate
+        Equalizer.shared.changed = { [weak self] in self?.applyEqualizer() }
         self.center = NowPlayingCenter(player: self)  // registers the lock screen buttons once
     }
 
@@ -297,6 +298,7 @@ final class Player {
             if item.status == .readyToPlay {
                 Task { @MainActor in
                     self?.playIfReady()
+                    self?.applyEqualizer()
                     self?.readQuality(of: item)
                 }
                 return
@@ -304,6 +306,18 @@ final class Player {
             guard item.status == .failed else { return }
             let message = item.error?.localizedDescription
             Task { @MainActor in self?.itemFailed(item, message) }
+        }
+    }
+
+    /// The sound is only processed while the equalizer changes something.
+    private func applyEqualizer() {
+        guard let item = player.currentItem, item.status == .readyToPlay else { return }
+        guard Equalizer.shared.isActive else { return item.audioMix = nil }
+        guard item.audioMix == nil else { return }  // already on: it reads new settings by itself
+        Task { @MainActor [weak self] in
+            let mix = await Equalizer.mix(for: item.asset)
+            guard let self, player.currentItem === item, item.audioMix == nil, Equalizer.shared.isActive else { return }
+            item.audioMix = mix
         }
     }
 
@@ -382,6 +396,12 @@ final class Player {
         @unknown default:
             break
         }
+    }
+
+    /// The song's animated artwork was turned on or off.
+    func artworkChanged() {
+        center?.forget()
+        publish()
     }
 
     /// Updates the lock screen and Control Center. The system advances the time by itself between calls.

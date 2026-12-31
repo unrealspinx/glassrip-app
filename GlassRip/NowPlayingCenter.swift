@@ -30,6 +30,9 @@ final class NowPlayingCenter {
         }
     }
 
+    /// Describes the track again at the next update.
+    func forget() { shownTrack = nil }
+
     func update(_ player: Player) {
         let center = MPNowPlayingInfoCenter.default()
         guard let track = player.current else {
@@ -65,7 +68,7 @@ final class NowPlayingCenter {
             info[MPMediaItemPropertyArtwork] = artwork(image)
         }
         let tall = MPNowPlayingInfoProperty3x4AnimatedArtwork
-        if let video = track.motionURL, MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(tall) {
+        if let video = track.motionURL, !CanvasPolicy.isHidden(track), MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(tall) {
             info[tall] = animatedArtwork(video, id: track.fileName)
         }
         return info

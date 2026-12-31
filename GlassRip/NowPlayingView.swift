@@ -30,6 +30,8 @@ struct NowPlayingView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// The animated artwork clip, once it is on the phone.
     @State private var motion: URL?
+    /// Counts changes to whether this song's animated artwork is shown.
+    @State private var canvasChanges = 0
     /// The cover, and the animated one's first frame, for the art that fills the top of the player.
     @State private var coverStill: MeltingStill?
     @State private var motionStill: MeltingStill?
@@ -48,7 +50,7 @@ struct NowPlayingView: View {
                         .preferredColorScheme(.dark)
                 }
                 .onChange(of: track.id) { qualityCard = nil }
-                .task(id: [track.id, track.motionURL?.path ?? ""]) { await findMotion(for: track) }
+                .task(id: [track.id, track.motionURL?.path ?? "", "\(canvasChanges)"]) { await findMotion(for: track) }
                 .task(id: track.artworkURL) { await loadCover(track.artworkURL) }
                 .task(id: motion) {
                     motionStill = nil
@@ -89,21 +91,14 @@ struct NowPlayingView: View {
 
     private func backdrop(_ track: Track) -> some View {
         ZStack {
-            ArtworkBackdrop(url: track.artworkURL)
+            Color.black
+            if !fillsTop || shown != .artwork { ArtworkBackdrop(url: track.artworkURL).transition(.opacity) }
             if fillsTop, shown == .artwork || backgroundMotion != nil {
-                // The cover, still or animated, fills the top from edge to edge and melts down the whole player. An
-                // animated one stays in place behind the other panels; only what lies over it changes.
+                // The cover, still or animated, fills the top from edge to edge and its bottom colours flow down the
+                // whole player. An animated one grows to fill the screen behind the lyrics and the queue.
                 ZStack {
                     MeltingArt(still: backgroundMotion == nil ? coverStill : (motionStill ?? coverStill),
-                               ratio: backgroundMotion == nil ? 1 : 4 / 3, endDarkness: 0.82) {
-                        if let video = backgroundMotion {
-                            MotionArtworkView(url: video, isPlaying: player.isPlaying)
-                        } else if let coverStill {
-                            Image(uiImage: coverStill.image).resizable().scaledToFill()
-                        } else if track.artworkURL == nil {
-                            Image(systemName: "music.note").font(.system(size: 88)).foregroundStyle(.white.opacity(0.3))
-                        }
-                    }
+                               video: backgroundMotion, isPlaying: player.isPlaying, fills: shown != .artwork, endDarkness: 0.55)
                     if shown != .artwork {
                         if blurCanvas { Rectangle().fill(.thinMaterial) }
                         Color.black.opacity(blurCanvas ? 0.2 : 0.45)
@@ -358,6 +353,14 @@ struct NowPlayingView: View {
                     .disabled(model.updateProgress != nil)
                 }
                 Button("Stop Playing", systemImage: "stop.fill", action: player.stop)
+                if track.motionURL != nil {
+                    let hidden = CanvasPolicy.isHidden(track)
+                    Button(hidden ? "Show Canvas" : "Remove Canvas", systemImage: hidden ? "play.rectangle" : "rectangle.slash") {
+                        CanvasPolicy.setHidden(!hidden, for: track)
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { canvasChanges += 1 }
+                        player.artworkChanged()
+                    }
+                }
             }
             if track.isSaved {
                 Button("Delete from Library", systemImage: "trash", role: .destructive) { confirmDelete = true }
@@ -421,16 +424,12 @@ struct NowPlayingView: View {
                     .disabled(!track.hasLyrics)
                     .opacity(track.hasLyrics ? 1 : 0.35)
                     .accessibilityValue(track.hasLyrics ? "" : "Not available for this track")
-                AirPlayButton()
-                    .frame(width: 34, height: 34)
-                    .scaleEffect(1.15)
-                    .frame(width: 44, height: 44)
-                    .frame(maxWidth: .infinity)
+                AudioDeviceButton()
                 panelButton("Queue", "list.bullet", .queue)
             }
             .padding(.horizontal, -6)
             .padding(.top, 15)
-            .padding(.bottom, 9)
+            .padding(.bottom, 14)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: hideControls ? 0 : nil, alignment: .top)
@@ -459,6 +458,7 @@ struct NowPlayingView: View {
 
     /// The clip can arrive shortly after a streamed song is saved, so keep looking for a few minutes.
     private func findMotion(for track: Track) async {
+        guard !CanvasPolicy.isHidden(track) else { return motion = nil }
         let url = Library.motionURL(for: track.audioURL)
         motion = track.motionURL
         Diagnostics.log("animated artwork for \(track.fileName): \(motion == nil ? "not yet" : "found")")
@@ -795,6 +795,9 @@ private struct LyricsPanel: View {
     @AppStorage("lyricsTranslation") private var showTranslation = false
     @AppStorage("lyricsPronunciation") private var showPronunciation = false
 
+    /// The player's own margin.
+    private static let margin: CGFloat = 32
+
     private var canPronounce: Bool { !readings.isEmpty && !lines.isEmpty }
     private var translating: Bool { canTranslate && showTranslation }
     private var layoutKey: Int {
@@ -841,6 +844,7 @@ private struct LyricsPanel: View {
                     }
                 }
                 .padding(.vertical, 24)
+                .padding(.horizontal, Self.margin)
                 .padding(.bottom, canTranslate || canPronounce ? 40 : 0)  // room for the round button
             }
             .scrollIndicators(.hidden)
@@ -850,6 +854,7 @@ private struct LyricsPanel: View {
                                        .init(color: .clear, location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
+            .padding(.horizontal, -Self.margin)  // as wide as the screen, so soft letters aren't cut at the sides
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting || phase == .tracking || phase == .decelerating {
                     lastUserScroll = .now  // pause auto-scrolling while the user reads
@@ -1042,7 +1047,9 @@ private struct SyncedLyrics: View {
         .task(id: lines) { await follow() }
         .onChange(of: focus) { _, newIndex in
             guard let newIndex, !browsing else { return }
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.5)) {
+            // In a fast verse the next line is already close: move sooner, so it is in place when it is sung.
+            let next = newIndex + 1 < lines.count ? lines[newIndex + 1].time - lines[newIndex].time : 5
+            withAnimation(reduceMotion ? nil : .smooth(duration: min(0.5, max(0.2, next * 0.4)))) {
                 proxy.scrollTo(newIndex, anchor: Self.anchor)
             }
         }

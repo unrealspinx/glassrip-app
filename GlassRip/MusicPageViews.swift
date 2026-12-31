@@ -69,8 +69,8 @@ struct ArtistView: View {
     @State private var cover: UIImage?
     @State private var tint = PageTint.fallback
     @State private var signature: UIImage?
+    @State private var logo: UIImage?
     @State private var bioOpen = false
-    @State private var scrolled = false
 
     private var displayName: String { page?.name ?? name }
     private var saved: [Track] { model.savedSongs(by: name) }
@@ -108,16 +108,17 @@ struct ArtistView: View {
                 .padding(.bottom, 30)
             }
             .ignoresSafeArea(edges: .top)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 260 } action: { _, now in scrolled = now }
+            .scrollEdgeEffectHidden(true, for: .top)  // no blurred bar over the photo
         }
         .environment(\.colorScheme, .dark)
-        .navigationTitle(scrolled ? displayName : "")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .safeAreaInset(edge: .bottom) { PageToast(model: model) }
         .task { await load() }
         .task(id: page?.cover) { await loadCover() }
+        .task(id: page?.logo) { logo = await PageImages.logo(page?.logo, client: model.client) }
         .task(id: page?.signature?.url) {
             guard let address = page?.signature?.url else { return }
             signature = await PageImages.signature(address)
@@ -137,20 +138,34 @@ struct ArtistView: View {
     }
 
     private var header: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack(alignment: .bottom) {
             PageCover(image: cover, tint: tint)
-            VStack(alignment: .leading, spacing: 14) {
-                Text(displayName)
-                    .font(.largeTitle.bold())
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.7)
-                    .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 14) {
+                // The name as the artist draws it, or in plain letters.
+                Group {
+                    if let logo {
+                        Image(uiImage: logo)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 280, maxHeight: 110)
+                            .shadow(color: .black.opacity(0.45), radius: 10)
+                            .accessibilityLabel(displayName)
+                    } else {
+                        Text(displayName)
+                            .font(.largeTitle.bold())
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+                .accessibilityAddTraits(.isHeader)
                 PageActions(enabled: !songs.isEmpty, play: { shuffled in
                     let list = shuffled ? songs.shuffled() : songs
                     if let first = list.first { playSongs(list, from: first, model: model) }
                 })
             }
+            .frame(maxWidth: .infinity)
             .padding(.horizontal)
         }
     }
@@ -216,10 +231,22 @@ struct ArtistView: View {
     private func shelf(_ title: String, _ albums: [AlbumSummary]?) -> some View {
         if let albums, !albums.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text(title)
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal)
+                NavigationLink(value: MusicPage.albums(title: title, artist: displayName, list: albums)) {
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(.title3.bold())
+                            .foregroundStyle(.white)
+                        Image(systemName: "chevron.right")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .accessibilityHidden(true)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows all of them")
+                .padding(.horizontal)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 14) {
                         ForEach(albums) { album in
@@ -301,7 +328,6 @@ struct AlbumView: View {
     @State private var searching = false
     @FocusState private var searchFocused: Bool
     @State private var aboutOpen = false
-    @State private var scrolled = false
     /// The album's animated cover from Apple Music, once it is on the phone.
     @State private var motion: URL?
     /// Its first frame, which the page continues below it.
@@ -312,8 +338,11 @@ struct AlbumView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var songs: [PageSong] {
-        if let results = page?.tracks, !results.isEmpty {
-            return results.map { PageSong(result: $0, saved: model.savedTrack(for: $0)) }
+        let results = page?.tracks ?? [], missing = page?.missing ?? []
+        if !results.isEmpty || !missing.isEmpty {
+            let found = results.map { PageSong(result: $0, saved: model.savedTrack(for: $0)) }
+            guard !missing.isEmpty else { return found }
+            return (found + missing.map { PageSong(missing: $0) }).sorted { ($0.number ?? 999) < ($1.number ?? 999) }
         }
         return model.savedSongs(onAlbum: title, artist: artist).map { PageSong(saved: $0) }
     }
@@ -356,11 +385,11 @@ struct AlbumView: View {
                 .background(alignment: .top) { melting }
             }
             .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y > 380 } action: { _, now in scrolled = now }
+            .scrollEdgeEffectHidden(true, for: .top)  // and nothing blurs it while scrolling
         }
         .safeAreaInset(edge: .top) { if searching { searchField } }
         .environment(\.colorScheme, .dark)
-        .navigationTitle(scrolled ? (page?.title ?? title) : "")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
@@ -376,18 +405,9 @@ struct AlbumView: View {
 
     // MARK: Parts
 
-    /// The cover from edge to edge, 1:1, or the animated one, 3:4, melting down behind the songs into black.
+    /// The cover from edge to edge, 1:1, or the animated one, 3:4, flowing down behind the songs into black.
     private var melting: some View {
-        MeltingArt(still: motion == nil ? art : (motionStill ?? art), ratio: motion == nil ? 1 : 4 / 3,
-                   endDarkness: 1, reach: 2.6) {
-            if let motion {
-                MotionArtworkView(url: motion, isPlaying: true)
-            } else if let art {
-                Image(uiImage: art.image).resizable().scaledToFill()
-            } else {
-                Image(systemName: "music.note").font(.system(size: 64)).foregroundStyle(.white.opacity(0.3))
-            }
-        }
+        MeltingArt(still: motion == nil ? art : (motionStill ?? art), video: motion, endDarkness: 1, fall: 0.95)
     }
 
     /// As in Apple Music: the cover fills the top, then the title and artist centered over its fade, Play and
@@ -395,7 +415,7 @@ struct AlbumView: View {
     private func header(_ shown: [PageSong]) -> some View {
         VStack(spacing: 0) {
             Color.clear.aspectRatio(motion == nil ? 1 : 0.75, contentMode: .fit)  // the art lies behind the page
-            VStack(spacing: 0) {
+            VStack(spacing: 2) {
                 titleText
                     .font(.title2.bold())
                     .foregroundStyle(.white)
@@ -403,7 +423,7 @@ struct AlbumView: View {
                     .accessibilityAddTraits(.isHeader)
                 artistLine
                 detailsLine
-                PageActions(enabled: !shown.isEmpty,
+                PageActions(enabled: shown.contains { $0.queued != nil },
                             plus: saveAction,
                             plusEnabled: model.bulk == nil,
                             plusSymbol: "arrow.down") { shuffled in play(shown, shuffled: shuffled) }
@@ -491,7 +511,8 @@ struct AlbumView: View {
     }
 
     private func play(_ shown: [PageSong], shuffled: Bool) {
-        let list = shuffled ? shown.shuffled() : shown
+        let playable = shown.filter { $0.queued != nil }
+        let list = shuffled ? playable.shuffled() : playable
         if let first = list.first { playSongs(list, from: first, model: model) }
     }
 
@@ -571,7 +592,7 @@ struct AlbumView: View {
         if artists.count == 1, let one = artists.first {
             Button(one.name) { openArtist(one) }
                 .buttonStyle(.plain)
-                .font(.title3)
+                .font(.body)
                 .foregroundStyle(.white.opacity(0.8))
                 .multilineTextAlignment(.center)
                 .contentShape(Rectangle().inset(by: -9))  // easy to tap without spreading the lines
@@ -579,7 +600,7 @@ struct AlbumView: View {
             Menu(artists.map(\.name).joined(separator: ", ")) {
                 ForEach(artists, id: \.name) { one in Button(one.name) { openArtist(one) } }
             }
-            .font(.title3)
+            .font(.body)
             .foregroundStyle(.white.opacity(0.8))
             .multilineTextAlignment(.center)
             .contentShape(Rectangle().inset(by: -9))
@@ -654,7 +675,7 @@ struct AlbumView: View {
               let file = AlbumMotionCache.url(album: name, artist: by) else { return }
         if !Library.exists(file) {
             // A single without an animated cover from Apple gets its song's Spotify canvas.
-            let single = page?.tracks?.count == 1 ? page?.tracks?.first : nil
+            let single = page?.tracks?.count == 1 && page?.missing?.isEmpty != false ? page?.tracks?.first : nil
             guard let client = model.client,
                   let clip = await client.albumMotion(album: name, artist: by, single: single?.title, duration: single?.duration),
                   !Task.isCancelled,
