@@ -131,6 +131,11 @@ struct ContentView: View {
         if let link = defaults.string(forKey: "previewStream") {
             tab = .search
             model.playLink(link)
+            showPlayer = false
+            Task {  // the player closes while nothing is playing
+                while model.player.current == nil { try? await Task.sleep(for: .milliseconds(200)) }
+                if let panel = defaults.string(forKey: "previewPlayer") { openPlayer(panel == "lyrics" ? .lyrics : .artwork) }
+            }
         }
         if defaults.bool(forKey: "previewDownload") {
             Task {  // choose Download in the player's menu once the song is streaming

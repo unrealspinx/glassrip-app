@@ -8,6 +8,10 @@ on:
         type: choice
         options: [macos-26, macos-26-intel]
         default: macos-26
+      only:
+        description: "stream: only the streamed song"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -36,6 +40,8 @@ jobs:
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$PWD/build/DerivedData" SYMROOT="$PWD/build/Products" \
             ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO | grep -E "error:|warning: .*(main actor|deprecated)|BUILD" 
       - name: Take screenshots
+        env:
+          ONLY: ${{ inputs.only }}
         run: bash ci/screenshots.sh build/Products/Debug-iphonesimulator/GlassRip.app screenshots
       - uses: actions/upload-artifact@v4
         if: always()

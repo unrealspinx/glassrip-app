@@ -28,6 +28,19 @@ snap() { xcrun simctl io "$DEVICE" screenshot "$OUT/$1.png" 2> /dev/null; }
 shot() { local name="$1"; shift; launch "$@"; sleep 6; snap "$name"; }
 song() { echo "Sample Artist - $1.m4a"; }
 
+# A streamed song at 0.8x keeps its cover and synced lyrics, also after iOS has cleared their files.
+rm -f "$LOG"
+launch -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer lyrics -previewClock 0.8; sleep 20; snap 17b-stream-slowed
+STREAMED=$(find "$DATA" -name "*.lrc" -path "*/Incomplete/*" | head -1)
+echo "streamed: lyrics at ${STREAMED#"$DATA"/}"
+[ -n "$STREAMED" ] && ls "$(dirname "$STREAMED")" && find "$(dirname "$STREAMED")" \( -name "*.lrc" -o -name "*.jpg" \) -delete
+xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null; sleep 3
+xcrun simctl launch "$DEVICE" "$BUNDLE" > /dev/null; sleep 6; snap 17c-stream-slowed-restored
+[ -n "$STREAMED" ] && echo "streamed: after clearing: $(ls "$(dirname "$STREAMED")" | tr '\n' ' ')"
+cp "$LOG" "$OUT/stream.log" 2> /dev/null || true
+shot 17d-stream-cover -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewClock 0.8
+shot 17e-audio-quality -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewAudioQuality YES
+if [ "${ONLY:-}" = stream ]; then grep -h "clock:\|app model\|details of" "$OUT/stream.log"; exit 0; fi
 shot 01-cover-colors -previewPlayName "$(song "Color Field")" -previewPlayer artwork
 shot 02-cover-white -previewPlayName "$(song "White Room")" -previewPlayer artwork
 shot 03-cover-dark -previewPlayName "$(song "Night Shift")" -previewPlayer artwork
@@ -56,18 +69,6 @@ shot 16-library -previewTab library
 rm -f "$LOG"
 launch -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewClock 0.8; sleep 14; snap 17-lyrics-slowed
 cp "$LOG" "$OUT/clock.log" 2> /dev/null || true
-# A streamed song at 0.8x keeps its cover and synced lyrics, also after iOS has cleared their files.
-rm -f "$LOG"
-launch -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer lyrics -previewClock 0.8; sleep 20; snap 17b-stream-slowed
-STREAMED=$(find "$DATA" -name "*.lrc" -path "*yt-stub0000003*" | head -1)
-echo "streamed: lyrics at ${STREAMED#"$DATA"/}"
-[ -n "$STREAMED" ] && ls "$(dirname "$STREAMED")" && find "$(dirname "$STREAMED")" \( -name "*.lrc" -o -name "*.jpg" \) -delete
-xcrun simctl launch "$DEVICE" com.apple.Preferences > /dev/null; sleep 3
-xcrun simctl launch "$DEVICE" "$BUNDLE" > /dev/null; sleep 6; snap 17c-stream-slowed-restored
-[ -n "$STREAMED" ] && echo "streamed: after clearing: $(ls "$(dirname "$STREAMED")" | tr '\n' ' ')"
-cp "$LOG" "$OUT/stream.log" 2> /dev/null || true
-shot 17d-stream-cover -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewClock 0.8
-shot 17e-audio-quality -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewAudioQuality YES
 launch -previewVolume 0.4 -previewPlayName "$(song "Color Field")" -previewPlayer artwork; sleep 7; snap 18-volume
 cp "$LOG" "$OUT/volume.log" 2> /dev/null || true
 xcrun simctl ui "$DEVICE" content_size accessibility-extra-large

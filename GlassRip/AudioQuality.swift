@@ -184,5 +184,7 @@ extension AudioQuality {
         label = try? c.decodeIfPresent(String.self, forKey: .label)
         spokenLabel = try? c.decodeIfPresent(String.self, forKey: .spokenLabel)
         atmos = try? c.decodeIfPresent(Bool.self, forKey: .atmos)
+        origin = try? c.decodeIfPresent(String.self, forKey: .origin)
+        originSeconds = try? c.decodeIfPresent(Double.self, forKey: .originSeconds)
     }
 }

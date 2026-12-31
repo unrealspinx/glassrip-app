@@ -69,6 +69,11 @@ for value in ["\"lossless\"", "42", "[1, 2]", "true"] {
 let none = try? JSONDecoder().decode(Status.self, from: Data(#"{"key": "yt-x", "audioQuality": null}"#.utf8))
 check(none?.key == "yt-x" && none?.audioQuality == nil, "null is no quality")
 
+// Where the copy came from, also after it is saved with the song.
+let fetched = try JSONDecoder().decode(AudioQuality.self, from: Data(#"{"codec": "alac", "origin": "My Source", "originSeconds": 3}"#.utf8))
+let kept = try JSONDecoder().decode(AudioQuality.self, from: JSONEncoder().encode(fetched))
+check(kept.origin == "My Source" && kept.originSeconds == 3, "source and time are read and kept")
+
 if failures > 0 {
     print("\(failures) audio quality check(s) failed")
     exit(1)

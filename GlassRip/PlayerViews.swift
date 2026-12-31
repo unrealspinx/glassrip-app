@@ -523,21 +523,17 @@ struct AudioQualitySettingsView: View {
                     } else {
                         LabeledContent("Format", value: AudioQuality.name(codecs.first) ?? "ALAC")
                     }
-                } footer: {
-                    Text("Turn on Lossless for a song in its ··· menu. It's about five times larger. Dolby Atmos plays whenever your computer has it, without the equalizer.")
-                }
-                .listRowBackground(Color.white.opacity(0.08))
-
-                if let origin = quality?.origin {
-                    Section("This Song") {
+                    if let origin = quality?.origin {  // of the song playing
                         LabeledContent("Source", value: origin)
                         if let seconds = quality?.originSeconds {
                             LabeledContent("Time to Reach", value: "\(seconds.formatted(.number.precision(.fractionLength(seconds < 10 ? 1 : 0)))) s")
                                 .accessibilityValue("\(seconds.formatted(.number.precision(.fractionLength(0...1)))) seconds")
                         }
                     }
-                    .listRowBackground(Color.white.opacity(0.08))
+                } footer: {
+                    Text("Turn on Lossless for a song in its ··· menu. It's about five times larger. Dolby Atmos plays whenever your computer has it, without the equalizer.")
                 }
+                .listRowBackground(Color.white.opacity(0.08))
             }
             .scrollContentBackground(.hidden)  // the sheet's own Liquid Glass shows through
             .navigationTitle("Audio Quality")
