@@ -738,7 +738,7 @@ struct AlbumView: View {
             // Without an animated cover from Apple, the Spotify canvas of one of its songs stands in.
             let tracks = page?.tracks ?? []
             guard let client = model.client,
-                  let clip = await client.albumMotion(album: name, artist: by, songs: tracks.prefix(8).map(\.title),
+                  let clip = await client.albumMotion(album: name, artist: by, songs: tracks.prefix(8).compactMap(\.title),
                                                       duration: tracks.count == 1 ? tracks.first?.duration : nil),
                   !Task.isCancelled,
                   (try? clip.write(to: file, options: .atomic)) != nil else { return }
