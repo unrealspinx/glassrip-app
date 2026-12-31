@@ -29,12 +29,14 @@ ALBUMS = [{"id": f"MPREstub{n}", "title": t, "year": y, "kind": "Album", "artwor
 def prepared(key):
     """A song ready to stream, as the server describes it: lossless, from a source, with its cover and lyrics."""
     found = next((s for s in SONGS if s["key"].replace(":", "-") == key), SONGS[0])
+    atmos = {"classification": "compressed", "codec": "eac3", "atmos": True, "badge": "Dolby Atmos", "detail": "E-AC-3 \u00b7 48 kHz",
+             "label": "Dolby Atmos \u00b7 E-AC-3 \u00b7 48 kHz", "origin": "Music Folder"}
     return {"key": key, "stage": "ready", "filename": f"Sample Artist - {found['title']}.m4a", "contentType": "audio/mp4", "size": len(audio),
             "etag": '"stub"', "sourceURL": found["url"], "lossless": True,
             "track": {"title": found["title"], "artists": ["Sample Artist"], "album": "Screenshot Sessions", "duration": 120, "sourceURL": found["url"]},
             "lyrics": {"synced": fixtures.lyrics(), "syncedSource": "lrc.red", "wordSync": True},
             "artwork": {"mimeType": "image/jpeg", "base64": base64.b64encode((covers / "photo.jpg").read_bytes()).decode()},
-            "audioQuality": {"classification": "lossless", "codec": "alac", "container": "m4a", "sourceCodec": "flac", "lossless": True,
+            "audioQuality": atmos if key.endswith("4") else {"classification": "lossless", "codec": "alac", "container": "m4a", "sourceCodec": "flac", "lossless": True,
                              "bitDepth": 16, "sampleRate": 44100, "channels": 2, "badge": "Lossless",
                              "label": "Lossless \u00b7 16-bit/44.1 kHz", "origin": "First Source", "originSeconds": 3.4}}
 

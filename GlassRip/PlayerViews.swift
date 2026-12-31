@@ -243,7 +243,7 @@ struct LosslessBadge: View {
             Button(action: onTap) {
                 HStack(spacing: 3) {
                     if quality.atmos == true {
-                        AtmosMarkView(height: textSize)
+                        AtmosMarkView(height: min(textSize * 1.45, 24))  // wide: at the largest text it still fits between the times
                     } else {
                         LosslessMarkView(width: textSize * 1.5, height: textSize * 0.9)
                         Text(badge)
@@ -269,8 +269,9 @@ struct LosslessBadge: View {
 /// The mark as a picture in the text's color, for menus, which only draw pictures.
 enum LosslessIcon {
     static let menu = drawn(LosslessMark(), CGSize(width: 25, height: 15))
-    /// The two halves of the Dolby Atmos outline's symbol are too fine for a menu, so it gets the system's spatial sound symbol.
-    static let atmos = Image(systemName: "person.spatialaudio.fill")
+    /// Dolby's symbol, or the system's for spatial sound in a build without the outline.
+    static let atmos = AtmosMarkView.symbol.map { drawn(AtmosShape(outline: $0.path, size: $0.size), CGSize(width: 24, height: 17)) }
+        ?? Image(systemName: "person.spatialaudio.fill")
 
     private static func drawn(_ mark: some Shape, _ size: CGSize) -> Image {
         let picture = UIGraphicsImageRenderer(size: size).image { context in
@@ -380,13 +381,33 @@ struct AtmosMarkView: View {
     let height: CGFloat
     private static let outline = LosslessMark.load("AtmosMark")
 
+    /// Dolby's symbol alone: the two D's the wordmark starts with.
+    static let symbol: (path: Path, size: CGSize)? = {
+        guard let outline else { return nil }
+        var path = Path(), parts = 0
+        outline.path.forEach { element in
+            if case .move = element { parts += 1 }
+            guard parts <= 2 else { return }
+            switch element {
+            case .move(let to): path.move(to: to)
+            case .line(let to): path.addLine(to: to)
+            case .quadCurve(let to, let control): path.addQuadCurve(to: to, control: control)
+            case .curve(let to, let first, let second): path.addCurve(to: to, control1: first, control2: second)
+            case .closeSubpath: path.closeSubpath()
+            }
+        }
+        let box = path.boundingRect
+        guard box.width > 0, box.height > 0 else { return nil }
+        return (path.offsetBy(dx: -box.minX, dy: -box.minY), box.size)
+    }()
+
     var body: some View {
         if let (path, size) = Self.outline {
             AtmosShape(outline: path, size: size)
                 .fill(style: FillStyle(eoFill: true))  // the letters have holes
                 .frame(width: height * size.width / size.height, height: height)
         } else {
-            Text("Dolby Atmos").font(.system(size: height, weight: .semibold)).lineLimit(1).fixedSize()
+            Text("Dolby Atmos").font(.system(size: height * 0.75, weight: .semibold)).lineLimit(1).fixedSize()
         }
     }
 }

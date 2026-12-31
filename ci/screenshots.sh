@@ -12,6 +12,8 @@ xcrun simctl boot "$DEVICE" || true
 xcrun simctl bootstatus "$DEVICE" -b
 xcrun simctl status_bar "$DEVICE" override --time "9:41" --batteryState charged --batteryLevel 100 || true
 xcrun simctl ui "$DEVICE" appearance dark
+# An invented wordmark, as wide as a real one, to check the size of the Dolby Atmos badge.
+echo "378 54 M 0 0 L 26 0 L 26 41 L 0 41 Z M 32 0 L 58 0 L 58 41 L 32 41 Z M 77 6 L 200 6 L 200 41 L 77 41 Z M 230 6 L 378 6 L 378 41 L 230 41 Z" > "$APP/AtmosMark.txt"
 xcrun simctl install "$DEVICE" "$APP"
 DATA="$(xcrun simctl get_app_container "$DEVICE" "$BUNDLE" data)"
 python3 ci/fixtures.py "$DATA/Documents"
@@ -40,6 +42,10 @@ xcrun simctl launch "$DEVICE" "$BUNDLE" > /dev/null; sleep 6; snap 17c-stream-sl
 cp "$LOG" "$OUT/stream.log" 2> /dev/null || true
 shot 17d-stream-cover -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewClock 0.8
 shot 17e-audio-quality -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewAudioQuality YES
+shot 17f-atmos -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork
+xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
+shot 17g-atmos-large-text -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork
+xcrun simctl ui "$DEVICE" content_size large
 if [ "${ONLY:-}" = stream ]; then grep -h "clock:\|app model\|details of" "$OUT/stream.log"; exit 0; fi
 shot 01-cover-colors -previewPlayName "$(song "Color Field")" -previewPlayer artwork
 shot 02-cover-white -previewPlayName "$(song "White Room")" -previewPlayer artwork
