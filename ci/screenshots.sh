@@ -46,6 +46,11 @@ shot 17f-atmos -previewStream "https://music.youtube.com/watch?v=stub0000004" -p
 xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
 shot 17g-atmos-large-text -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork
 xcrun simctl ui "$DEVICE" content_size large
+# Its Dolby Atmos switch turned off: it goes on in Opus, also the next time it is played.
+rm -f "$LOG"
+launch -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork -previewCopyOff YES; sleep 16; snap 17h-atmos-off
+launch -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork; sleep 7; snap 17i-atmos-off-again
+grep -h "copy yt-" "$LOG" | sed 's/^/switched: /' || echo "switched: no"
 if [ "${ONLY:-}" = stream ]; then grep -h "clock:\|app model\|details of" "$OUT/stream.log"; exit 0; fi
 shot 01-cover-colors -previewPlayName "$(song "Color Field")" -previewPlayer artwork
 shot 02-cover-white -previewPlayName "$(song "White Room")" -previewPlayer artwork

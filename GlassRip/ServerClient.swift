@@ -294,7 +294,7 @@ struct ServerClient {
         if await OpusSupport.playable { body["audio"] = StreamFormat.chosen.rawValue }  // AAC when the iPhone can't play Opus
         let copy = LosslessPolicy.copy(for: TrackID.key(for: link))
         if copy == .atmos || (copy == nil && AudioQuality.wantsAtmos) { body["atmos"] = true }
-        if copy != nil, LosslessPolicy.allowedNow {
+        if copy == .lossless || copy == .atmos, LosslessPolicy.allowedNow {
             // The music folder's file, if one matches, or a source's. For Dolby Atmos too: sources are only asked with it.
             body["lossless"] = true
             if patient { body["wait"] = true }

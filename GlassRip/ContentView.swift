@@ -137,6 +137,13 @@ struct ContentView: View {
                 if let panel = defaults.string(forKey: "previewPlayer") { openPlayer(panel == "lyrics" ? .lyrics : .artwork) }
             }
         }
+        if defaults.bool(forKey: "previewCopyOff") {
+            Task {  // turn the song's Dolby Atmos switch off while it plays
+                while model.player.current?.info.audioQuality?.atmos != true { try? await Task.sleep(for: .milliseconds(200)) }
+                try? await Task.sleep(for: .seconds(4))
+                if let track = model.player.current { model.setCopy(.ordinary, for: track) }
+            }
+        }
         if defaults.bool(forKey: "previewDownload") {
             Task {  // choose Download in the player's menu once the song is streaming
                 while true {

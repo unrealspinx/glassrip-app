@@ -31,12 +31,13 @@ def prepared(key):
     found = next((s for s in SONGS if s["key"].replace(":", "-") == key), SONGS[0])
     atmos = {"classification": "compressed", "codec": "eac3", "atmos": True, "badge": "Dolby Atmos", "detail": "E-AC-3 \u00b7 48 kHz",
              "label": "Dolby Atmos \u00b7 E-AC-3 \u00b7 48 kHz", "origin": "Music Folder"}
+    opus = {"classification": "compressed", "codec": "opus", "label": "Opus"}
     return {"key": key, "stage": "ready", "filename": f"Sample Artist - {found['title']}.m4a", "contentType": "audio/mp4", "size": len(audio),
             "etag": '"stub"', "sourceURL": found["url"], "lossless": True,
             "track": {"title": found["title"], "artists": ["Sample Artist"], "album": "Screenshot Sessions", "duration": 120, "sourceURL": found["url"]},
             "lyrics": {"synced": fixtures.lyrics(), "syncedSource": "lrc.red", "wordSync": True},
             "artwork": {"mimeType": "image/jpeg", "base64": base64.b64encode((covers / "photo.jpg").read_bytes()).decode()},
-            "audioQuality": atmos if key.endswith("4") else {"classification": "lossless", "codec": "alac", "container": "m4a", "sourceCodec": "flac", "lossless": True,
+            "audioQuality": (atmos if state.get("atmos") else opus) if key.endswith("4") else {"classification": "lossless", "codec": "alac", "container": "m4a", "sourceCodec": "flac", "lossless": True,
                              "bitDepth": 16, "sampleRate": 44100, "channels": 2, "badge": "Lossless",
                              "label": "Lossless \u00b7 16-bit/44.1 kHz", "origin": "First Source", "originSeconds": 3.4}}
 
@@ -119,8 +120,10 @@ class Handler(BaseHTTPRequestHandler):
             state.update(instance=uuid.uuid4().hex, down=time.monotonic() + 4, took=4.0)
             return
         if urlsplit(self.path).path == "/resolve":
-            video = re.search(r"v=([\w-]{11})", json.loads(body or b"{}").get("url") or "")
+            asked = json.loads(body or b"{}")
+            video = re.search(r"v=([\w-]{11})", asked.get("url") or "")
             if video:
+                state["atmos"] = asked.get("atmos") is True
                 return self.json(200, prepared("yt-" + video[1]))
         self.json(404, {"error": "Not in this stub.", "code": "none"})
 

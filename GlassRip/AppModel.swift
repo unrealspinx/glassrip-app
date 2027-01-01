@@ -688,16 +688,17 @@ final class AppModel {
         !track.isSaved && client != nil && TrackID.key(for: track.info.sourceURL) == track.key && track.key != nil
     }
 
-    /// Sets the song playing to Lossless or Dolby Atmos, or back to its ordinary copy with nil. The copy playing goes
+    /// Sets the song playing to Lossless or Dolby Atmos, or back to its ordinary copy. The copy playing goes
     /// on until the computer has the other one ready, which then takes over at the same moment with the queue as it was.
-    func setCopy(_ copy: LosslessPolicy.Copy?, for track: Track) {
+    func setCopy(_ copy: LosslessPolicy.Copy, for track: Track) {
         guard canChooseCopy(track), let key = track.key, let link = track.info.sourceURL else { return }
         copyTask?.cancel()
         copySwitching = nil
         guard allows(copy) else { return }
+        let before = LosslessPolicy.copy(for: key)
         LosslessPolicy.choose(copy, for: key)
         copySwitching = key
-        copyTask = Task { await switchCopy(of: key, link: link, to: copy) }
+        copyTask = Task { await switchCopy(of: key, link: link, to: copy, from: before) }
     }
 
     /// The Lossless and Dolby Atmos buttons in a song's row: remembers the choice and lets go of another copy that is
@@ -726,7 +727,7 @@ final class AppModel {
     }
 
     /// Dolby Atmos may come from the computer's music folder, which any network may use.
-    private func allows(_ copy: LosslessPolicy.Copy?) -> Bool {
+    private func allows(_ copy: LosslessPolicy.Copy) -> Bool {
         guard copy == .lossless, !LosslessPolicy.allowedNow else { return true }
         copyNotice = Notice(kind: .error, message: "Lossless isn't allowed on the network this iPhone is on. Change it in Audio Quality Settings.")
         return false
@@ -734,7 +735,7 @@ final class AppModel {
 
     /// Says so when the copy asked for with a button wasn't found, and doesn't ask for it again next time.
     private func checkCopy(_ state: PreparedTrack, title: String) {
-        guard askedCopies.remove(state.key) != nil, let copy = LosslessPolicy.copy(for: state.key),
+        guard askedCopies.remove(state.key) != nil, let copy = LosslessPolicy.copy(for: state.key), copy != .ordinary,
               !copy.matches(state.audioQuality) else { return }
         LosslessPolicy.choose(nil, for: state.key)
         copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(title)”. It plays in \(Self.shortName(state.audioQuality)).")
@@ -744,13 +745,13 @@ final class AppModel {
         quality?.shownBadge ?? AudioQuality.name(quality?.codec) ?? "Opus"
     }
 
-    private func switchCopy(of key: String, link: String, to copy: LosslessPolicy.Copy?) async {
+    private func switchCopy(of key: String, link: String, to copy: LosslessPolicy.Copy, from before: LosslessPolicy.Copy?) async {
         defer { if !Task.isCancelled { copySwitching = nil } }
         do {
             // The copy playing arrives completely first, so asking for the other one can't cut it short.
             while downloads[key] != nil { try await Task.sleep(for: .milliseconds(300)) }
             guard player.current?.key == key else { return }
-            let reached = try await reach { try await $0.resolve(link, patient: copy != nil) }
+            let reached = try await reach { try await $0.resolve(link, patient: copy != .ordinary) }
             var state = reached.answer
             while state.stage != "ready" {
                 if state.stage == "failed" {
@@ -760,18 +761,18 @@ final class AppModel {
             }
             try Task.checkCancellation()
             guard state.key == key, let playing = player.current, playing.key == key, !playing.isSaved, downloads[key] == nil else { return }
-            if let copy, !copy.matches(state.audioQuality) {
-                LosslessPolicy.choose(nil, for: key)
+            if !copy.matches(state.audioQuality) {
+                LosslessPolicy.choose(before, for: key)
                 copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(playing.title)”. It keeps playing in \(Self.shortName(playing.info.audioQuality)).")
                 return
             }
             guard state.audioQuality?.shownBadge != playing.info.audioQuality?.shownBadge else { return }
-            let before = savingItem(forKey: key)
+            let old = savingItem(forKey: key)
             streamed[key] = nil
             Library.removeIncomplete(key)
             var track = try beginStream(state, client: reached.client)
             // It is the same song: a cover or lyrics that didn't come with this copy stay as they were.
-            let cover = track.artworkURL == nil ? before?.artwork : nil, lyrics = track.lrcURL == nil ? before?.syncedLyrics : nil
+            let cover = track.artworkURL == nil ? old?.artwork : nil, lyrics = track.lrcURL == nil ? old?.syncedLyrics : nil
             if cover != nil || lyrics != nil {
                 try? applyDetails(track.info, synced: lyrics, artwork: cover, to: track, key: key)
                 track = savingItem(forKey: key)?.track ?? track
@@ -780,7 +781,7 @@ final class AppModel {
             Diagnostics.log("copy \(key): now \(state.audioQuality?.label ?? "another copy")")
         } catch {
             guard !Task.isCancelled else { return }
-            if copy != nil { LosslessPolicy.choose(nil, for: key) }
+            LosslessPolicy.choose(before, for: key)  // the copy playing goes on
             copyNotice = ServerClient.describe(error)
         }
     }

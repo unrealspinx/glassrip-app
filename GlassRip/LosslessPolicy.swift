@@ -9,30 +9,34 @@ enum LosslessPolicy {
     /// Which lossless format to ask the computer for: `automatic`, or a name from its `losslessCodecs`.
     static let codecKey = "losslessCodec"
     static let automatic = "automatic"
-    private static let songsKey = "losslessSongs"
 
-    private static let atmosSongsKey = "atmosSongs"
+    /// A copy of a song. `ordinary` is the Opus stream, for a song whose switches were turned off.
+    enum Copy: String, CaseIterable {
+        case lossless, atmos, ordinary
 
-    /// A copy of a song other than its ordinary one.
-    enum Copy {
-        case lossless, atmos
+        var name: String { self == .atmos ? "Dolby Atmos" : rawValue }
 
-        var name: String { self == .lossless ? "lossless" : "Dolby Atmos" }
+        /// Where the songs set to this copy are kept.
+        fileprivate var listKey: String { rawValue + "Songs" }
 
         func matches(_ quality: AudioQuality?) -> Bool {
-            self == .atmos ? quality?.atmos == true : quality?.losslessBadge != nil && quality?.atmos != true
+            switch self {
+            case .lossless: quality?.losslessBadge != nil && quality?.atmos != true
+            case .atmos: quality?.atmos == true
+            case .ordinary: quality?.losslessBadge == nil && quality?.atmos != true
+            }
         }
     }
 
-    /// The copy chosen for this song in its ··· menu. Remembered for each song.
+    /// The copy chosen for this song in its ··· menu, remembered for each song. Nil for a song never chosen for,
+    /// which follows the Dolby Atmos setting in Audio Quality.
     static func copy(for key: String?) -> Copy? {
         guard let key else { return nil }
-        if UserDefaults.standard.stringArray(forKey: atmosSongsKey)?.contains(key) == true { return .atmos }
-        return UserDefaults.standard.stringArray(forKey: songsKey)?.contains(key) == true ? .lossless : nil
+        return Copy.allCases.first { UserDefaults.standard.stringArray(forKey: $0.listKey)?.contains(key) == true }
     }
 
     static func choose(_ copy: Copy?, for key: String) {
-        for (list, kind) in [(songsKey, Copy.lossless), (atmosSongsKey, Copy.atmos)] {
+        for (list, kind) in Copy.allCases.map({ ($0.listKey, $0) }) {
             var songs = (UserDefaults.standard.stringArray(forKey: list) ?? []).filter { $0 != key }
             if copy == kind { songs.append(key) }
             UserDefaults.standard.set(songs, forKey: list)

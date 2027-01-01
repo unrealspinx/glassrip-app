@@ -309,10 +309,12 @@ struct NowPlayingView: View {
     }
 
     private func copyToggle(_ copy: LosslessPolicy.Copy, _ name: String, _ icon: Image, _ track: Track) -> some View {
-        let isOn = LosslessPolicy.copy(for: track.key) == copy
-        return Toggle(isOn: Binding(get: { isOn }, set: { model.setCopy($0 ? copy : nil, for: track) })) {
+        let chosen = LosslessPolicy.copy(for: track.key), plays = copy.matches(track.info.audioQuality)
+        // A song nothing was chosen for plays in Dolby Atmos by the setting in Audio Quality.
+        let isOn = chosen == copy || (chosen == nil && copy == .atmos && plays)
+        return Toggle(isOn: Binding(get: { isOn }, set: { model.setCopy($0 ? copy : .ordinary, for: track) })) {
             Label { Text(name) } icon: { icon }
-            if isOn, model.copySwitching == track.key { Text("Switching…") }
+            if model.copySwitching == track.key, isOn || (chosen == .ordinary && plays) { Text("Switching…") }
         }
     }
 
