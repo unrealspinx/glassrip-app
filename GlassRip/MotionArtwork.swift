@@ -151,6 +151,7 @@ struct MotionArtworkView: UIViewRepresentable {
             view.follow(view.window != nil && flows)
         }
         if view.url != url {
+            Diagnostics.log("canvas: opened")
             let player = AVQueuePlayer()
             player.isMuted = true  // the song plays through the app's own player
             player.preventsDisplaySleepDuringVideoPlayback = false
@@ -167,6 +168,7 @@ struct MotionArtworkView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
+        Diagnostics.log("canvas: closed")
         view.follow(false)
         view.video.player?.pause()
         view.looper?.disableLooping()

@@ -51,6 +51,12 @@ rm -f "$LOG"
 launch -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork -previewCopyOff YES; sleep 16; snap 17h-atmos-off
 launch -previewStream "https://music.youtube.com/watch?v=stub0000004" -previewPlayer artwork; sleep 7; snap 17i-atmos-off-again
 grep -h "copy yt-" "$LOG" | sed 's/^/switched: /' || echo "switched: no"
+# The animated artwork goes on playing while the song changes to another copy.
+rm -f "$LOG"
+launch -previewStream "https://music.youtube.com/watch?v=stub0000005" -previewPlayer artwork -previewCopyOff YES
+xcrun simctl io "$DEVICE" recordVideo --codec h264 --force "$OUT/17j-canvas-switch.mp4" 2> /dev/null &
+FILM=$!; sleep 16; kill -INT $FILM; wait $FILM || true
+grep -h "canvas: \|copy yt-\|motion yt-\|animated artwork for" "$LOG" | sed 's/^/switched: /' || true
 if [ "${ONLY:-}" = stream ]; then grep -h "clock:\|app model\|details of" "$OUT/stream.log"; exit 0; fi
 shot 01-cover-colors -previewPlayName "$(song "Color Field")" -previewPlayer artwork
 shot 02-cover-white -previewPlayName "$(song "White Room")" -previewPlayer artwork

@@ -111,9 +111,10 @@ final class Player {
     /// Puts another copy of the song playing in its place, at the same moment, still paused if it was.
     func swap(to track: Track) {
         guard let old = current else { return }
-        let position = currentTime, playing = wantsToPlay
+        let position = currentTime, length = duration, playing = wantsToPlay
         replace(old, with: track)
         guard current?.id == track.id, failure == nil else { return }
+        duration = length  // it is the same song: the time bar stays as it is until the new copy says its own length
         if position > 0 {  // the item takes this up as soon as it is ready
             currentTime = position
             seekStarted = playing ? .now : nil

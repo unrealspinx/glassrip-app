@@ -344,6 +344,20 @@ enum Library {
         if let folder = try? incompleteFolder(for: key) { try? FileManager.default.removeItem(at: folder) }
     }
 
+    /// Makes room for another copy of the song playing. Its animated artwork stays where it is, so it plays on.
+    /// Returns that clip, or nil if the song has none here.
+    static func clearCopy(_ key: String, keeping motion: URL?) -> URL? {
+        guard let motion, exists(motion), let folder = try? incompleteFolder(for: key),
+              motion.deletingLastPathComponent().lastPathComponent == folder.lastPathComponent else {
+            removeIncomplete(key)
+            return nil
+        }
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name != motion.lastPathComponent {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
+        return motion
+    }
+
     /// Deletes partial downloads, except the folders in `keeping` (tracks streaming right now).
     static func clearIncomplete(keeping keys: Set<String> = []) {
         let keep = Set(keys.map(incompleteName))

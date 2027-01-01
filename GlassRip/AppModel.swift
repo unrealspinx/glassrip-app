@@ -471,13 +471,15 @@ final class AppModel {
 
     /// Starts streaming a prepared track and lists it as saving.
     /// `cover` is the picture the song had in the list it was picked from, for when the song's own is late or missing.
-    private func beginStream(_ state: PreparedTrack, client: ServerClient, cover: String? = nil) throws -> Track {
+    /// `motion` is the song's animated artwork when it is here already.
+    private func beginStream(_ state: PreparedTrack, client: ServerClient, cover: String? = nil, motion: URL? = nil) throws -> Track {
         if let item = savingItem(forKey: state.key) { return item.track }
-        let (item, download) = try makeDownload(state, client: client)
+        var (item, download) = try makeDownload(state, client: client)
+        item.track.motionURL = motion
         downloads[state.key] = download
         saving.insert(item, at: 0)
         download.start()
-        Task { await self.streamMotion(state.key, client: client) }
+        if motion == nil { Task { await self.streamMotion(state.key, client: client) } }
         Task { await self.fetchLateDetails(state, client: client, listed: cover) }
         return item.track
     }
@@ -769,8 +771,8 @@ final class AppModel {
             guard state.audioQuality?.shownBadge != playing.info.audioQuality?.shownBadge else { return }
             let old = savingItem(forKey: key)
             streamed[key] = nil
-            Library.removeIncomplete(key)
-            var track = try beginStream(state, client: reached.client)
+            let motion = Library.clearCopy(key, keeping: old?.track.motionURL ?? playing.motionURL)
+            var track = try beginStream(state, client: reached.client, motion: motion)
             // It is the same song: a cover or lyrics that didn't come with this copy stay as they were.
             let cover = track.artworkURL == nil ? old?.artwork : nil, lyrics = track.lrcURL == nil ? old?.syncedLyrics : nil
             if cover != nil || lyrics != nil {

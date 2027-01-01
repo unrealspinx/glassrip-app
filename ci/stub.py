@@ -37,7 +37,7 @@ def prepared(key):
             "track": {"title": found["title"], "artists": ["Sample Artist"], "album": "Screenshot Sessions", "duration": 120, "sourceURL": found["url"]},
             "lyrics": {"synced": fixtures.lyrics(), "syncedSource": "lrc.red", "wordSync": True},
             "artwork": {"mimeType": "image/jpeg", "base64": base64.b64encode((covers / "photo.jpg").read_bytes()).decode()},
-            "audioQuality": (atmos if state.get("atmos") else opus) if key.endswith("4") else {"classification": "lossless", "codec": "alac", "container": "m4a", "sourceCodec": "flac", "lossless": True,
+            "audioQuality": (atmos if state.get("atmos") else opus) if key[-1] in "45" else {"classification": "lossless", "codec": "alac", "container": "m4a", "sourceCodec": "flac", "lossless": True,
                              "bitDepth": 16, "sampleRate": 44100, "channels": 2, "badge": "Lossless",
                              "label": "Lossless \u00b7 16-bit/44.1 kHz", "origin": "First Source", "originSeconds": 3.4}}
 
@@ -85,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, {"mode": "fast", "sources": [
                 {"id": name, "name": name, "role": "audio-resolver", "address": "example.test", "enabled": on}
                 for name, on in (("First Source", True), ("Second Source", True), ("Third Source", False))]})
+        if path == "/tracks/yt-stub0000005/motion":  # the one song with animated artwork
+            return self.reply(200, "video/mp4", Path(__file__).with_name("motion.mp4").read_bytes())
         if path.startswith("/tracks/") and path.count("/") == 2:
             return self.json(200, prepared(path.rpartition("/")[2]))
         if path.startswith("/stream/"):
