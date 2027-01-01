@@ -145,7 +145,7 @@ struct SourcesView: View {
         } ended: { worked in
             testing = nil
             tested[source.id] = worked
-            if !worked, list?.sources.first(where: { $0.id == source.id })?.status?.state == "error" { problem = nil }  // its own line says it
+            if !worked, source.enabled, list?.sources.first(where: { $0.id == source.id })?.status?.state == "error" { problem = nil }  // its own line says it
             Task {
                 try? await Task.sleep(for: .seconds(5))
                 tested[source.id] = nil
@@ -236,7 +236,7 @@ private struct SourceRow: View {
                     .padding(.leading, 6)
                     .accessibilityLabel("Use \(source.name)")
             }
-            .disabled(isBusy)
+            .allowsHitTesting(!isBusy)  // not dimmed: a test is over in a moment
         }
         .onAppear { name = source.name }
         .onChange(of: source.name) { _, new in name = new }

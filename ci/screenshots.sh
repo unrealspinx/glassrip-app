@@ -34,6 +34,7 @@ song() { echo "Sample Artist - $1.m4a"; }
 if [ "${ONLY:-}" = settings ]; then
   shot 13-settings -previewSettings YES
   shot 13b-sources -previewSources YES
+  launch -previewSources YES -previewTests YES; sleep 3; snap 13d-testing; sleep 3; snap 13e-tested
   launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 5; snap 15b-restarted
   xcrun simctl launch --terminate-running-process "$DEVICE" "$BUNDLE" -serverAddress http://127.0.0.1:9 -previewRestart YES > /dev/null; sleep 7; snap 15c-restart-failed
   xcrun simctl ui "$DEVICE" content_size accessibility-extra-large

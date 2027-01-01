@@ -206,13 +206,12 @@ struct SettingsView: View {
                     if model.isRestarting {
                         ProgressView().accessibilityLabel("Restarting GlassRip on your computer")
                     } else if let worked = model.restartResult {  // white on a green or red circle
-                        restartButton(worked ? "checkmark" : "xmark")
-                            .fontWeight(.bold)
+                        restartButton(Image(uiImage: Self.white(worked ? "checkmark" : "xmark")))
                             .buttonStyle(.glassProminent)
                             .tint(worked ? .go : .halt)
                             .accessibilityValue(worked ? "Restarted" : "Failed")
                     } else {
-                        restartButton("arrow.clockwise")
+                        restartButton(Image(systemName: "arrow.clockwise"))
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -222,10 +221,19 @@ struct SettingsView: View {
         }
     }
 
-    private func restartButton(_ symbol: String) -> some View {
-        Button("Restart GlassRip on Your Computer", systemImage: symbol) {
+    private func restartButton(_ icon: Image) -> some View {
+        Button {
             Task { await model.restartServer() }
+        } label: {
+            Label { Text("Restart GlassRip on Your Computer") } icon: { icon }
         }
+        .labelStyle(.iconOnly)
+    }
+
+    /// A bold symbol that stays white: a toolbar gives an ordinary one a shade of the button's own colour.
+    private static func white(_ symbol: String) -> UIImage {
+        let bold = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium).applying(UIImage.SymbolConfiguration(weight: .bold))
+        return UIImage(systemName: symbol, withConfiguration: bold)?.withTintColor(.white, renderingMode: .alwaysOriginal) ?? UIImage()
     }
 }
 
