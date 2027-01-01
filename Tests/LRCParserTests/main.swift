@@ -214,6 +214,16 @@ check(LRCParser.isPartLabel("Hook: Singer") && LRCParser.isPartLabel("Outro (Sin
 let slashed = LRCParser.parse(#"[00:01.00]<00:01.000>I\'m <00:01.500>here<00:02.000>"#)
 check(slashed[0].text == "I'm here" && slashed[0].words.first?.text == "I'm ", "stray backslashes: \(slashed)")
 
+// A lower-case "i" on its own is written "I" in English lyrics, but not inside a word split into syllables.
+let small = LRCParser.display(LRCParser.parse("""
+[00:01.00]<00:01.000>i <00:01.200>know <00:01.400>i'm <00:01.600>the <00:01.800>del<00:02.000>i<00:02.200>cious <00:02.400>one<00:02.600>
+[00:03.00]you know i do
+"""))
+check(small[0].text == "I know I'm the delicious one" && small[0].words.map(\.text) == ["I ", "know ", "I'm ", "the ", "del", "i", "cious ", "one"],
+      "capital I: \(small[0])")
+check(small[1].text == "you know I do", "capital I without word times: \(small[1].text)")
+check(LRCParser.display(LRCParser.parse("[00:01.00]Tu i ja"))[0].text == "Tu i ja", "i is a word in Polish")
+
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")
     exit(1)

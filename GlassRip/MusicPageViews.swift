@@ -143,7 +143,7 @@ struct ArtistView: View {
                         Image(uiImage: logo)
                             .resizable()
                             .scaledToFit()
-                            .frame(maxWidth: 280, maxHeight: 110, alignment: .leading)
+                            .frame(maxWidth: 280, maxHeight: 110, alignment: .bottomLeading)
                             .shadow(color: .black.opacity(0.45), radius: 10)
                             .accessibilityLabel(displayName)
                     } else {

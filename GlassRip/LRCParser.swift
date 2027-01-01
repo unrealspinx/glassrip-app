@@ -105,7 +105,39 @@ enum LRCParser {
             sungUntil = max(sungUntil, line.end ?? line.time + max(3, Double(line.text.count) * 0.12))
             isGuess = line.words.isEmpty
         }
-        return result
+        return capitalizingI(result)
+    }
+
+    /// "i drive" becomes "I drive": some sources write lyrics with a lower-case "i". Only in songs that read
+    /// as English, since "i" is a word of its own in Italian and Polish.
+    private static func capitalizingI(_ lines: [LyricLine]) -> [LyricLine] {
+        let english: Set<Substring> = ["you", "the", "and", "your", "that", "with", "know", "what"]
+        let found = lines.lazy.flatMap { $0.text.lowercased().split { !$0.isLetter } }.filter { english.contains($0) }
+        guard found.prefix(2).count == 2 else { return lines }
+        return lines.map { line in
+            var line = line
+            line.text = capitalI(line.text)
+            line.backgroundText = capitalI(line.backgroundText)
+            line.words = capitalI(line.words)
+            line.background = capitalI(line.background)
+            return line
+        }
+    }
+
+    private static func capitalI(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(?<![\p{L}\p{N}'’])i(?![\p{L}\p{N}])"#, with: "I", options: .regularExpression)
+    }
+
+    /// Looks at the words joined, so the "i" in a word split into syllables stays small.
+    private static func capitalI(_ words: [LyricWord]) -> [LyricWord] {
+        var rest = Substring(capitalI(words.map(\.text).joined()))
+        return words.map { word in
+            var word = word
+            let count = word.text.unicodeScalars.count
+            word.text = String(String.UnicodeScalarView(rest.unicodeScalars.prefix(count)))
+            rest = Substring(rest.unicodeScalars.dropFirst(count))
+            return word
+        }
     }
 
     /// Moves what is in brackets, wherever it is in the line, to the line's background vocals:

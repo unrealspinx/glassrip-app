@@ -131,17 +131,9 @@ struct SongMatch: Decodable {
     var retry: Bool?
 }
 
-/// Where a text search looks. Auto asks JioSaavn first, then YouTube Music.
-enum SearchSource: String, CaseIterable {
-    case auto, jiosaavn, youtube
-
-    var name: String {
-        switch self {
-        case .auto: "Auto"
-        case .jiosaavn: "JioSaavn"
-        case .youtube: "YouTube"
-        }
-    }
+/// Where a text search looks.
+enum SearchSource: String {
+    case jiosaavn, youtube
 }
 
 /// GET /search: the results, and why they aren't from the first choice of source, if so.

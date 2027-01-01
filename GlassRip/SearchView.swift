@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Search JioSaavn and YouTube Music through the computer, or paste a track link, and play.
+/// Search YouTube Music (JioSaavn if that has nothing) through the computer, or paste a track link, and play.
 struct SearchTab: View {
     let model: AppModel
     @Binding var query: String
@@ -18,11 +18,10 @@ struct SearchTab: View {
     /// The artist named exactly what was searched, shown above the songs, and the search it belongs to.
     @State private var hits: SearchHits?
     @State private var hitsQuery = ""
-    /// What was last searched for: the same text again means the source changed, not that someone is typing.
+    /// What was last searched for: the same text again isn't someone typing.
     @State private var lastText = ""
     @State private var waiting = false
     @State private var submitted = false
-    @AppStorage("searchSource") private var source = SearchSource.auto
     @AppStorage("recentSearches") private var recent = ""
 
     private var text: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -32,8 +31,8 @@ struct SearchTab: View {
     private var isOnlyPlaylist: Bool { playlist != nil && TrackID.key(for: TrackID.normalizedLink(text)) == nil }
     /// A Spotify playlist is brought over, not played.
     private var isImport: Bool { isLink && TrackID.isSpotifyPlaylist(TrackID.normalizedLink(text)) }
-    /// What the results belong to: the text and where it was looked for.
-    private var request: String { source.rawValue + "\n" + text }
+    /// What the results belong to.
+    private var request: String { text }
     private var recentList: [String] { recent.components(separatedBy: "\n").filter { !$0.isEmpty } }
 
     /// The song most likely to be tapped next: a pasted link, or the first result not saved yet.
@@ -82,9 +81,6 @@ struct SearchTab: View {
             .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
             .tint(.blue)  // the tab bar's tint is black or white, like Apple Music; buttons in the list stay blue
             .searchable(text: $query, prompt: "Songs, artists or a link")
-            .searchScopes($source, activation: .onSearchPresentation) {
-                ForEach(SearchSource.allCases, id: \.self) { Text($0.name).tag($0) }
-            }
             .onSubmit(of: .search, submit)
             .scrollDismissesKeyboard(.immediately)
             .task(id: request) { await search(text) }
@@ -250,7 +246,6 @@ struct SearchTab: View {
         if let searchNotice {
             Section {
                 NoticeView(notice: searchNotice)
-                youTubeButton
                 if !model.tracks.isEmpty {
                     Text("Tracks saved on this iPhone still play from the Library.")
                         .font(.callout)
@@ -268,7 +263,6 @@ struct SearchTab: View {
                     }
                 } else {
                     ContentUnavailableView.search(text: text)
-                    youTubeButton
                 }
             }
         }
@@ -313,14 +307,6 @@ struct SearchTab: View {
         }
     }
 
-    /// The same search on YouTube, offered when JioSaavn alone was asked and had nothing.
-    @ViewBuilder
-    private var youTubeButton: some View {
-        if source == .jiosaavn {
-            Button("Search YouTube Instead", systemImage: "magnifyingglass") { source = .youtube }
-        }
-    }
-
     private func state(of result: SearchResult) -> StateLabel.Kind {
         if let saved = model.savedTrack(for: result) {
             if saved.isSaved { return .saved }
@@ -342,7 +328,7 @@ struct SearchTab: View {
         }
         isSearching = true
         let asked = request
-        // Only typing is waited out, and briefly: a tapped recent search, a changed source or the Search key goes at once.
+        // Only typing is waited out, and briefly: a tapped recent search or the Search key goes at once.
         let typing = text != lastText && !recentList.contains { $0.caseInsensitiveCompare(text) == .orderedSame }
         lastText = text
         if typing {
@@ -360,8 +346,7 @@ struct SearchTab: View {
         async let named = findHits(text)  // side by side with the songs; it takes a few seconds longer
         do {
             Diagnostics.log("search: sending")
-            let place = source
-            let answer = try await model.reach { try await $0.search(text, source: place) }.answer
+            let answer = try await songs(text)
             let found = answer.results
             guard !Task.isCancelled else { return Diagnostics.log("search: replaced by a newer one") }
             Diagnostics.log("search: \(found.count) results")
@@ -380,6 +365,23 @@ struct SearchTab: View {
         guard !Task.isCancelled else { return }
         hits = found
         hitsQuery = asked
+    }
+
+    /// YouTube Music's songs, or JioSaavn's when YouTube Music has none or can't be searched.
+    private func songs(_ text: String) async throws -> SearchAnswer {
+        let first: Result<SearchAnswer, Error>
+        do {
+            let answer = try await model.reach { try await $0.search(text, source: .youtube) }.answer
+            if !answer.results.isEmpty { return answer }
+            first = .success(answer)
+        } catch {
+            first = .failure(error)
+        }
+        try Task.checkCancellation()
+        if let other = try? await model.reach({ try await $0.search(text, source: .jiosaavn) }).answer, !other.results.isEmpty {
+            return other
+        }
+        return try first.get()
     }
 
     private func albumCard(_ album: SearchAlbum) -> some View {
