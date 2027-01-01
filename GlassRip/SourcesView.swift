@@ -44,12 +44,16 @@ struct SourcesView: View {
                     }
                 }
 
-                ForEach(list.sources) { source in
-                    SourceSection(source: source, isBusy: isBusy,
-                                  rename: { name in change { try await $0.updateSource(source.id, name: name) } },
-                                  enable: { on in change { try await $0.updateSource(source.id, enabled: on) } },
-                                  test: { change(reloadOnFailure: true) { try await $0.testSource(source.id) } },
-                                  remove: { removing = source })
+                if !list.sources.isEmpty {
+                    Section {
+                        ForEach(list.sources) { source in
+                            SourceRow(source: source, isBusy: isBusy,
+                                      rename: { name in change { try await $0.updateSource(source.id, name: name) } },
+                                      enable: { on in change { try await $0.updateSource(source.id, enabled: on) } },
+                                      test: { change(reloadOnFailure: true) { try await $0.testSource(source.id) } },
+                                      remove: { removing = source })
+                        }
+                    }
                 }
 
                 Section {
@@ -62,7 +66,7 @@ struct SourcesView: View {
 
                 if !list.sources.isEmpty {
                     Section {
-                        Picker("When you play a song", selection: Binding(
+                        Picker("When you play", selection: Binding(
                             get: { list.mode },
                             set: { mode in change { try await $0.setSourceMode(mode) } }
                         )) {
@@ -137,8 +141,8 @@ struct SourcesView: View {
     }
 }
 
-/// One source: its name, whether it is on, how it is doing, a test, and Remove.
-private struct SourceSection: View {
+/// One source in a few lines: its name and switch, what and where it is, how it is doing, a test, and Remove.
+private struct SourceRow: View {
     let source: AudioSource
     let isBusy: Bool
     let rename: (String) -> Void
@@ -159,38 +163,52 @@ private struct SourceSection: View {
 
     // Every source has the same controls, so VoiceOver hears which source each one belongs to.
     var body: some View {
-        Section {
-            TextField("Name", text: $name)
-                .accessibilityLabel("Source name")
-                .submitLabel(.done)
-                .onSubmit {
-                    let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if new.isEmpty { name = source.name } else if new != source.name { rename(new) }
-                }
-            Toggle("Enabled", isOn: Binding(get: { source.enabled }, set: enable))
-                .disabled(isBusy)
-                .accessibilityLabel("Use \(source.name)")
-            LabeledContent("Role", value: source.roleName)
-            if let address = source.address {
-                LabeledContent("Address", value: address)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField("Name", text: $name)
+                    .font(.headline)
+                    .accessibilityLabel("Source name")
+                    .submitLabel(.done)
+                    .onSubmit {
+                        let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if new.isEmpty { name = source.name } else if new != source.name { rename(new) }
+                    }
+                Toggle("Enabled", isOn: Binding(get: { source.enabled }, set: enable))
+                    .labelsHidden()
+                    .disabled(isBusy)
+                    .accessibilityLabel("Use \(source.name)")
             }
-            LabeledContent("Status") {
-                Text(source.statusText)
-                    .foregroundStyle(source.status?.state == "error" ? Color.red : .secondary)
-                    .multilineTextAlignment(.trailing)
+            Text([source.roleName, source.address].compactMap { $0 }.joined(separator: " · "))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            Text("Status: \(source.statusText)")
+                .font(.footnote)
+                .foregroundStyle(source.status?.state == "error" ? Color.red : .secondary)
+                .accessibilityLabel("Status of \(source.name)")
+                .accessibilityValue(spokenStatus)
+            ViewThatFits(in: .horizontal) {  // one above the other with very large text
+                HStack(spacing: 8) { buttons }
+                VStack(alignment: .leading, spacing: 8) { buttons }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Status of \(source.name)")
-            .accessibilityValue(spokenStatus)
-            Button("Test Connection", systemImage: "antenna.radiowaves.left.and.right", action: test)
-                .disabled(isBusy)
-                .accessibilityLabel("Test connection to \(source.name)")
-            Button("Remove", systemImage: "trash", role: .destructive, action: remove)
-                .disabled(isBusy)
-                .accessibilityLabel("Remove \(source.name)")
         }
+        .padding(.vertical, 2)
         .onAppear { name = source.name }
         .onChange(of: source.name) { _, new in name = new }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button("Test Connection", systemImage: "antenna.radiowaves.left.and.right", action: test)
+            .buttonStyle(.glassProminent)
+            .controlSize(.small)
+            .tint(.blue)
+            .disabled(isBusy)
+            .accessibilityLabel("Test connection to \(source.name)")
+        Button("Remove", systemImage: "trash", role: .destructive, action: remove)
+            .buttonStyle(.glassProminent)
+            .controlSize(.small)
+            .tint(.red)
+            .disabled(isBusy)
+            .accessibilityLabel("Remove \(source.name)")
     }
 }
 

@@ -192,9 +192,12 @@ struct SettingsView: View {
                     if model.isRestarting {
                         ProgressView().accessibilityLabel("Restarting GlassRip on your computer")
                     } else {
-                        Button("Restart GlassRip on Your Computer", systemImage: "arrow.clockwise") {
+                        Button("Restart GlassRip on Your Computer", systemImage: restartSymbol) {
                             Task { await model.restartServer() }
                         }
+                        .tint(model.restartResult.map { $0 ? Color.green : .red })
+                        .contentTransition(.symbolEffect(.replace))
+                        .accessibilityValue(model.restartResult.map { $0 ? "Restarted" : "Failed" } ?? "")
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -203,21 +206,25 @@ struct SettingsView: View {
             }
         }
     }
+
+    private var restartSymbol: String {
+        model.restartResult.map { $0 ? "checkmark" : "xmark" } ?? "arrow.clockwise"
+    }
 }
 
-/// The computer's answer once its server has restarted, in the middle of the screen.
+/// Why the computer's server couldn't be restarted, in the middle of the screen; a restart that worked is only felt.
 struct RestartAlert: ViewModifier {
     let model: AppModel
     /// False while another view shows it.
     var isActive = true
 
     func body(content: Content) -> some View {
-        content.alert(model.restartNotice?.kind == .success ? "GlassRip Restarted" : "Couldn't Restart GlassRip",
+        content.alert("Couldn't Restart GlassRip",
                       isPresented: Binding(get: { isActive && model.restartNotice != nil }, set: { if !$0 { model.restartNotice = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.restartNotice?.message ?? "")
         }
-        .sensoryFeedback(.success, trigger: model.restartNotice?.kind == .success) { _, now in isActive && now }
+        .sensoryFeedback(.success, trigger: model.restartResult == true) { _, now in isActive && now }
     }
 }

@@ -30,6 +30,16 @@ snap() { xcrun simctl io "$DEVICE" screenshot "$OUT/$1.png" 2> /dev/null; }
 shot() { local name="$1"; shift; launch "$@"; sleep 6; snap "$name"; }
 song() { echo "Sample Artist - $1.m4a"; }
 
+# Settings and Sources, and what the restart button shows when it works and when the computer can't be reached.
+if [ "${ONLY:-}" = settings ]; then
+  shot 13-settings -previewSettings YES
+  shot 13b-sources -previewSources YES
+  launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 5; snap 15b-restarted
+  xcrun simctl launch --terminate-running-process "$DEVICE" "$BUNDLE" -serverAddress http://127.0.0.1:9 -previewRestart YES > /dev/null; sleep 7; snap 15c-restart-failed
+  xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
+  shot 13c-sources-large-text -previewSources YES
+  exit 0
+fi
 # A streamed song at 0.8x keeps its cover and synced lyrics, also after iOS has cleared their files.
 rm -f "$LOG"
 launch -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer lyrics -previewClock 0.8; sleep 20; snap 17b-stream-slowed

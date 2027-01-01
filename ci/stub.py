@@ -82,8 +82,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "released": "2026-02-13", "copyright": "\u2117 2026 Invented Records", "digitalMaster": True,
                                    "about": "Screenshot Sessions is an invented album. It has twelve songs that nobody has recorded, and a drawn cover."})
         if path == "/sources":
-            return self.json(200, {"mode": "fast", "sources": [
-                {"id": name, "name": name, "role": "audio-resolver", "address": "example.test", "enabled": on}
+            return self.json(200, {"mode": "lossless", "sources": [
+                {"id": name, "name": name, "role": "audio-resolver", "address": "sources.example.test", "enabled": on}
                 for name, on in (("First Source", True), ("Second Source", True), ("Third Source", False))]})
         if path == "/tracks/yt-stub0000005/motion":  # the one song with animated artwork
             return self.reply(200, "video/mp4", Path(__file__).with_name("motion.mp4").read_bytes())

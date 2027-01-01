@@ -396,7 +396,26 @@ final class AppModel {
 
     /// The server is being restarted from Settings, and how that ended.
     private(set) var isRestarting = false
-    var restartNotice: Notice?
+    /// Why a restart failed, shown in an alert. One that worked only shows on the button.
+    var restartNotice: Notice? {
+        didSet {
+            if restartNotice != nil { showRestart(false, fading: false) }
+            else if oldValue != nil { showRestart(false, fading: true) }  // the X stays a moment after OK
+        }
+    }
+    /// What the restart button shows: true a check mark, false an X, nil the arrow.
+    private(set) var restartResult: Bool?
+    @ObservationIgnored private var restartFade: Task<Void, Never>?
+
+    private func showRestart(_ result: Bool?, fading: Bool) {
+        restartFade?.cancel()
+        restartResult = result
+        guard fading else { return }
+        restartFade = Task {
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { restartResult = nil }
+        }
+    }
 
     func cancelRequest() {
         requestTask?.cancel()
@@ -972,6 +991,7 @@ final class AppModel {
             return
         }
         isRestarting = true
+        showRestart(nil, fading: false)
         defer { isRestarting = false }
         do {
             let reached = try await reach { try await $0.restart() }
@@ -983,7 +1003,8 @@ final class AppModel {
                 guard let info = try? await reached.client.health(), let now = info["instance"] as? String, now != before else { continue }
                 let told = (info["restarted"] as? [String: Any])?["message"] as? String
                 Diagnostics.log("restart: back after \(Int(Date().timeIntervalSince(started))) s")
-                restartNotice = Notice(kind: .success, message: told ?? "GlassRip on your computer is running again.")
+                showRestart(true, fading: true)
+                UIAccessibility.post(notification: .announcement, argument: told ?? "GlassRip on your computer is running again.")
                 return
             }
             restartNotice = Notice(kind: .error, message: "GlassRip on your computer didn't answer again within 90 seconds. Look at its window there.")
