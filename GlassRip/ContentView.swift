@@ -17,7 +17,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var previewEqualizer = false  // screenshot workflow
     @State private var previewSources = false
-    @State private var previewLastFM = false
+    @State private var previewListenBrainz = false
     @State private var showPlayer = false
     @State private var openPanel = NowPlayingView.Panel.artwork
     @State private var openSpeed = false
@@ -52,7 +52,7 @@ struct ContentView: View {
         }
         #if DEBUG
         .sheet(isPresented: $previewEqualizer) { NavigationStack { EqualizerView() } }
-        .sheet(isPresented: $previewLastFM) { NavigationStack { LastFMView() } }
+        .sheet(isPresented: $previewListenBrainz) { NavigationStack { ListenBrainzView() } }
         .sheet(isPresented: $previewSources) { NavigationStack { SourcesView(model: model) } }
         #endif
         .sheet(isPresented: $showSettings) {
@@ -69,7 +69,7 @@ struct ContentView: View {
             Task {
                 await model.route.refresh()
                 model.playlists.resume()
-                await LastFM.shared.sendPending()
+                await ListenBrainz.shared.sendPending()
             }
         }
         .onOpenURL(perform: open)
@@ -240,7 +240,14 @@ struct ContentView: View {
         }
         #if DEBUG
         previewSources = defaults.bool(forKey: "previewSources")
-        previewLastFM = defaults.bool(forKey: "previewLastFM")
+        previewListenBrainz = defaults.bool(forKey: "previewListenBrainz")
+        if let token = defaults.string(forKey: "previewToken") { Task { await ListenBrainz.shared.connect(with: token) } }
+        if defaults.bool(forKey: "previewMenu") {  // as if … in the player was tapped
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                openMenu()
+            }
+        }
         if defaults.bool(forKey: "previewEqualizer") {
             Equalizer.shared.isOn = true
             Equalizer.shared.gains = Equalizer.Preset.rock.gains
@@ -256,6 +263,19 @@ struct ContentView: View {
         }
     }
 }
+
+#if DEBUG
+/// Opens the lowest menu on the screen, the player's, for the screenshot workflow.
+@MainActor
+private func openMenu() {
+    func controls(in view: UIView) -> [UIControl] { ((view as? UIControl).map { [$0] } ?? []) + view.subviews.flatMap(controls) }
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+    let found = windows.flatMap(controls).filter { $0.window != nil && $0.showsMenuAsPrimaryAction }
+    for control in found { Diagnostics.log("menu: \(type(of: control)) at \(control.convert(control.bounds, to: nil))") }
+    found.max { $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY }?.performPrimaryAction()
+    if found.isEmpty { Diagnostics.log("menu: none found") }
+}
+#endif
 
 // MARK: - Parts of Home and Library
 

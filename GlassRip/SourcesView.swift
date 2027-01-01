@@ -9,6 +9,9 @@ struct SourcesView: View {
     @State private var isBusy = false
     @State private var isAdding = false
     @State private var removing: AudioSource?
+    /// The source being tested, and how the last test of each one ended: shown on its button for a moment.
+    @State private var testing: AudioSource.ID?
+    @State private var tested: [AudioSource.ID: Bool] = [:]
 
     var body: some View {
         Form {
@@ -40,17 +43,17 @@ struct SourcesView: View {
                     } header: {
                         Text("Priority")
                     } footer: {
-                        Text("Touch and hold a source, then drag it. Your computer asks them from the top down and moves on when one doesn't have the song or fails. A file in your music folder still comes first.")
+                        Text("Touch and hold one to move it. Your computer tries your music folder first, then these from the top down.")
                     }
                 }
 
                 if !list.sources.isEmpty {
                     Section {
                         ForEach(list.sources) { source in
-                            SourceRow(source: source, isBusy: isBusy,
+                            SourceRow(source: source, isBusy: isBusy, isTesting: testing == source.id, tested: tested[source.id],
                                       rename: { name in change { try await $0.updateSource(source.id, name: name) } },
                                       enable: { on in change { try await $0.updateSource(source.id, enabled: on) } },
-                                      test: { change(reloadOnFailure: true) { try await $0.testSource(source.id) } },
+                                      test: { test(source) },
                                       remove: { removing = source })
                         }
                     }
@@ -75,7 +78,7 @@ struct SourcesView: View {
                         }
                         .disabled(isBusy)
                     } footer: {
-                        Text("Fast Start waits up to 3 seconds for a source, and not at all if the usual audio is ready. The source's copy is still finished on the computer for the next time. Lossless Preferred waits up to 30 seconds. Sources are used only when Settings › Lossless allows it on the current network.")
+                        Text("Fast Start waits up to 3 seconds for a source, Lossless Preferred up to 30. Sources are used only on networks where Settings › Lossless allows it.")
                     }
                 }
             } else if problem == nil {
@@ -84,7 +87,16 @@ struct SourcesView: View {
         }
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await reload() }
+        .task {
+            await reload()
+            #if DEBUG
+            for source in list?.sources ?? [] where UserDefaults.standard.bool(forKey: "previewTests") {  // screenshot workflow
+                while isBusy { try? await Task.sleep(for: .milliseconds(100)) }
+                test(source)
+            }
+            #endif
+        }
+        .sensoryFeedback(trigger: tested) { _, now in now.isEmpty ? nil : now.values.contains(false) ? .error : .success }
         .refreshable { await reload() }
         .sheet(isPresented: $isAdding) {
             AddSourceView(model: model) { list = $0 }
@@ -124,8 +136,26 @@ struct SourcesView: View {
         }
     }
 
+    private func test(_ source: AudioSource) {
+        guard !isBusy else { return }
+        testing = source.id
+        tested[source.id] = nil
+        change(reloadOnFailure: true) {
+            try await $0.testSource(source.id)
+        } ended: { worked in
+            testing = nil
+            tested[source.id] = worked
+            if !worked, list?.sources.first(where: { $0.id == source.id })?.status?.state == "error" { problem = nil }  // its own line says it
+            Task {
+                try? await Task.sleep(for: .seconds(5))
+                tested[source.id] = nil
+            }
+        }
+    }
+
     /// Runs a change on the computer and shows its answer: the whole list as it is now.
-    private func change(reloadOnFailure: Bool = false, _ send: @escaping (ServerClient) async throws -> SourceList) {
+    private func change(reloadOnFailure: Bool = false, _ send: @escaping (ServerClient) async throws -> SourceList,
+                        ended: @escaping (Bool) -> Void = { _ in }) {
         guard !isBusy else { return }
         isBusy = true
         Task {
@@ -133,23 +163,29 @@ struct SourcesView: View {
             do {
                 list = try await model.reach(send).answer
                 problem = nil
+                ended(true)
             } catch {
                 if reloadOnFailure { await reload() }  // the source's status says what went wrong
                 problem = ServerClient.describe(error)
+                ended(false)
             }
         }
     }
 }
 
-/// One source in a few lines: its name and switch, what and where it is, how it is doing, a test, and Remove.
+/// One source: its name, where it is and how it is doing, then a test, Remove and its switch.
 private struct SourceRow: View {
     let source: AudioSource
     let isBusy: Bool
+    let isTesting: Bool
+    /// How the test that just ended went.
+    let tested: Bool?
     let rename: (String) -> Void
     let enable: (Bool) -> Void
     let test: () -> Void
     let remove: () -> Void
     @State private var name = ""
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// The status with what its color shows on screen.
     private var spokenStatus: String {
@@ -163,52 +199,47 @@ private struct SourceRow: View {
 
     // Every source has the same controls, so VoiceOver hears which source each one belongs to.
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
                 TextField("Name", text: $name)
                     .font(.headline)
+                    .foregroundStyle(Color.primary)
                     .accessibilityLabel("Source name")
                     .submitLabel(.done)
                     .onSubmit {
                         let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         if new.isEmpty { name = source.name } else if new != source.name { rename(new) }
                     }
+                if let address = source.address {
+                    Text(address)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Text(source.statusText)
+                    .foregroundStyle(source.status?.state == "error" && source.enabled ? Color.red : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Status of \(source.name)")
+                    .accessibilityValue(spokenStatus)
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                RoundButton(title: "Test connection to \(source.name)",
+                            symbol: tested.map { $0 ? "checkmark" : "xmark" } ?? "antenna.radiowaves.left.and.right",
+                            color: tested == false ? .halt : .go, isWorking: isTesting, action: test)
+                    .accessibilityValue(tested.map { $0 ? "Connected" : "Failed" } ?? "")
+                RoundButton(title: "Remove \(source.name)", symbol: "trash", color: .halt, action: remove)
                 Toggle("Enabled", isOn: Binding(get: { source.enabled }, set: enable))
                     .labelsHidden()
-                    .disabled(isBusy)
+                    .padding(.leading, 6)
                     .accessibilityLabel("Use \(source.name)")
             }
-            Text([source.roleName, source.address].compactMap { $0 }.joined(separator: " · "))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            Text("Status: \(source.statusText)")
-                .font(.footnote)
-                .foregroundStyle(source.status?.state == "error" ? Color.red : .secondary)
-                .accessibilityLabel("Status of \(source.name)")
-                .accessibilityValue(spokenStatus)
-            ViewThatFits(in: .horizontal) {  // one above the other with very large text
-                HStack(spacing: 8) { buttons }
-                VStack(alignment: .leading, spacing: 8) { buttons }
-            }
+            .disabled(isBusy)
         }
-        .padding(.vertical, 2)
         .onAppear { name = source.name }
         .onChange(of: source.name) { _, new in name = new }
-    }
-
-    @ViewBuilder private var buttons: some View {
-        Button("Test Connection", systemImage: "antenna.radiowaves.left.and.right", action: test)
-            .buttonStyle(.glassProminent)
-            .controlSize(.small)
-            .tint(.blue)
-            .disabled(isBusy)
-            .accessibilityLabel("Test connection to \(source.name)")
-        Button("Remove", systemImage: "trash", role: .destructive, action: remove)
-            .buttonStyle(.glassProminent)
-            .controlSize(.small)
-            .tint(.red)
-            .disabled(isBusy)
-            .accessibilityLabel("Remove \(source.name)")
     }
 }
 

@@ -40,6 +40,32 @@ if [ "${ONLY:-}" = settings ]; then
   shot 13c-sources-large-text -previewSources YES
   exit 0
 fi
+# The player's menu, the round buttons, the restart button's two ends, and ListenBrainz from the token to a counted song.
+night_shots() {
+  local LB="-listenBrainzAddress http://127.0.0.1:$PORT"
+  rm -f "$LOG"
+  launch -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer artwork -previewMenu YES; sleep 9; snap 30-menu-streamed
+  launch -previewPlayName "$(song "Color Field")" -previewPlayer artwork -previewMenu YES; sleep 9; snap 30b-menu-saved
+  grep -h "menu: " "$LOG" || true
+  shot 31-sources -previewSources YES
+  launch -previewSources YES -previewTests YES; sleep 3; snap 31b-testing; sleep 3; snap 31c-tested
+  launch -previewRestart YES; sleep 8; snap 15b-restarted
+  xcrun simctl launch --terminate-running-process "$DEVICE" "$BUNDLE" -serverAddress http://127.0.0.1:9 -previewRestart YES > /dev/null; sleep 7; snap 15c-restart-failed
+  shot 32-listenbrainz -previewListenBrainz YES $LB
+  shot 32b-wrong-token -previewListenBrainz YES -previewToken 00000000-0000-4000-8000-00000000dead $LB
+  shot 32c-connected -previewListenBrainz YES -previewToken 00000000-0000-4000-8000-000000000000 $LB
+  rm -f "$LOG"
+  launch -previewPlayName "$(song "Color Field")" -previewPlayer artwork $LB; sleep 75
+  grep -h "listenbrainz: " "$LOG" || echo "listenbrainz: nothing sent"
+  xcrun simctl ui "$DEVICE" appearance light
+  shot 31d-sources-light -previewSources YES
+  launch -previewRestart YES; sleep 8; snap 15d-restarted-light
+  xcrun simctl ui "$DEVICE" appearance dark
+  xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
+  shot 31e-sources-large-text -previewSources YES
+  xcrun simctl ui "$DEVICE" content_size large
+}
+if [ "${ONLY:-}" = night ]; then night_shots; ls "$OUT"; exit 0; fi
 # Playlists from the invented lists: the app finds the songs, draws the cover, downloads everything in Opus, then
 # switches one playlist to Lossless. Then the new Home and Library around them.
 playlist_shots() {
@@ -60,7 +86,6 @@ playlist_shots() {
   shot 21e-album-end -previewPage "Color Field" -previewScrollEnd YES
   shot 23b-library -previewTab library
   for shelf in Playlists Artists Albums Songs Favorites; do shot "24-$shelf" -previewTab library -previewShelf "$shelf"; done
-  shot 25-lastfm -previewLastFM YES
   xcrun simctl ui "$DEVICE" appearance light
   shot 26-home-light
   shot 26b-library-light -previewTab library
@@ -132,6 +157,7 @@ shot 13-settings -previewSettings YES
 shot 14-equalizer -previewEqualizer YES
 launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 6; snap 15b-restarted
 shot 16-library -previewTab library
+night_shots
 playlist_shots
 # Lyrics keep the song's time at any speed: the app logs the song's clock against the wall clock.
 rm -f "$LOG"

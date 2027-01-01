@@ -9,7 +9,7 @@ on:
         options: [macos-26, macos-26-intel]
         default: macos-26
       only:
-        description: "stream, settings or playlists: only those screens"
+        description: "stream, settings, night or playlists: only those screens"
         type: string
         default: ""
 
@@ -26,7 +26,7 @@ jobs:
         run: |
           mkdir -p build
           FAILED=0
-          for t in LRCParser Pronunciation TrackID AudioQuality SongList Scrobble; do
+          for t in LRCParser Pronunciation TrackID AudioQuality SongList Listen; do
             xcrun swiftc "GlassRip/$t.swift" "Tests/${t}Tests/main.swift" -o "build/$t" || { FAILED=1; continue; }
             if [ -f "Tests/${t}Tests/cases.json" ]; then "build/$t" "Tests/${t}Tests/cases.json" || FAILED=1; else "build/$t" || FAILED=1; fi
           done

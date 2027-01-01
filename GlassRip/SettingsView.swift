@@ -149,12 +149,12 @@ struct SettingsView: View {
 
                 Section {
                     NavigationLink {
-                        LastFMView()
+                        ListenBrainzView()
                     } label: {
                         LabeledContent {
-                            Text(LastFM.shared.isSignedIn ? (LastFM.shared.isOn ? "On" : "Off") : "Not Connected")
+                            Text(ListenBrainz.shared.isConnected ? (ListenBrainz.shared.isOn ? "On" : "Off") : "Not Connected")
                         } label: {
-                            Label("Last.fm", systemImage: "dot.radiowaves.left.and.right")
+                            Label("ListenBrainz", systemImage: "dot.radiowaves.left.and.right")
                         }
                     }
                 } header: {
@@ -205,13 +205,14 @@ struct SettingsView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     if model.isRestarting {
                         ProgressView().accessibilityLabel("Restarting GlassRip on your computer")
+                    } else if let worked = model.restartResult {  // white on a green or red circle
+                        restartButton(worked ? "checkmark" : "xmark")
+                            .fontWeight(.bold)
+                            .buttonStyle(.glassProminent)
+                            .tint(worked ? .go : .halt)
+                            .accessibilityValue(worked ? "Restarted" : "Failed")
                     } else {
-                        Button("Restart GlassRip on Your Computer", systemImage: restartSymbol) {
-                            Task { await model.restartServer() }
-                        }
-                        .tint(model.restartResult.map { $0 ? Color.green : .red })
-                        .contentTransition(.symbolEffect(.replace))
-                        .accessibilityValue(model.restartResult.map { $0 ? "Restarted" : "Failed" } ?? "")
+                        restartButton("arrow.clockwise")
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -221,8 +222,10 @@ struct SettingsView: View {
         }
     }
 
-    private var restartSymbol: String {
-        model.restartResult.map { $0 ? "checkmark" : "xmark" } ?? "arrow.clockwise"
+    private func restartButton(_ symbol: String) -> some View {
+        Button("Restart GlassRip on Your Computer", systemImage: symbol) {
+            Task { await model.restartServer() }
+        }
     }
 }
 

@@ -139,7 +139,7 @@ final class AppModel {
         Diagnostics.log("app model made")  // once for each launch
         Library.clearIncomplete()  // leftovers of transfers cut short by quitting the app
         playlists.model = self
-        player.heard = { track, listened, duration, started in LastFM.shared.heard(track, listened: listened, of: duration, since: started) }
+        player.heard = { track, listened, duration, started in ListenBrainz.shared.heard(track, listened: listened, of: duration, since: started) }
         player.streamProvider = { [weak self] track in
             guard let self, let key = track.key else { return nil }
             return self.downloads[key] ?? self.streamed[key]?.download
@@ -402,7 +402,7 @@ final class AppModel {
         autoplayLink = nil
         autoplaySkips = 0
         recents.note(track, in: self)
-        LastFM.shared.started(track)
+        ListenBrainz.shared.started(track)
         playlists.resume()
         findSimilar(to: track)
         if track.isSaved { prefetchNext() }  // a streamed song does this once it has begun

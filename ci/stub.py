@@ -62,6 +62,16 @@ def prepared(key):
                              "label": "Lossless \u00b7 16-bit/44.1 kHz", "origin": "First Source", "originSeconds": 3.4}}
 
 
+TOKEN = "00000000-0000-4000-8000-000000000000"
+
+
+def sources():
+    return {"mode": "lossless", "sources": [
+        {"id": name, "name": name, "role": "audio-resolver", "address": address, "enabled": on, "status": state.get("sources", {}).get(name)}
+        for name, address, on in (("First Source", "one.example.test", True), ("Second \u00b7 Another", "addon.second.example.test", True),
+                                  ("Third Source", "three.example.test", False))]}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "GlassRip/stub"
 
@@ -108,10 +118,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, {"id": "0" * 22, "title": name, "owner": "Sample Listener", "artwork": "art/p1", "total": 12,
                                    "share": "https://open.spotify.com/playlist/" + "0" * 22,
                                    "songs": [{"title": t, "artists": [a], "album": b, "duration": 200, "explicit": False} for a, t, b in fixtures.PLAYLISTS[name]]})
+        if path == "/1/validate-token":  # ListenBrainz's, with an invented listener
+            known = self.headers.get("Authorization") == f"Token {TOKEN}"
+            return self.json(200, {"code": 200, "valid": known, "message": "Token valid.", "user_name": "sample_listener"} if known
+                             else {"code": 200, "valid": False, "message": "Token invalid."})
         if path == "/sources":
-            return self.json(200, {"mode": "lossless", "sources": [
-                {"id": name, "name": name, "role": "audio-resolver", "address": "sources.example.test", "enabled": on}
-                for name, on in (("First Source", True), ("Second Source", True), ("Third Source", False))]})
+            return self.json(200, sources())
         if path == "/tracks/yt-stub0000005/motion":  # the one song with animated artwork
             return self.reply(200, "video/mp4", Path(__file__).with_name("motion.mp4").read_bytes())
         if path.startswith("/tracks/") and path.count("/") == 2:
@@ -148,6 +160,17 @@ class Handler(BaseHTTPRequestHandler):
             self.json(200, {"restarting": True, "instance": state["instance"], "usualSeconds": 4})
             state.update(instance=uuid.uuid4().hex, down=time.monotonic() + 4, took=4.0)
             return
+        if urlsplit(self.path).path == "/1/submit-listens":
+            if self.headers.get("Authorization") != f"Token {TOKEN}":
+                return self.json(401, {"code": 401, "error": "Invalid authorization token."})
+            print("listenbrainz:", self.headers.get("User-Agent"), body.decode(), flush=True)
+            return self.json(200, {"status": "ok"})
+        if urlsplit(self.path).path == "/sources/test":
+            time.sleep(1)
+            name = json.loads(body)["id"]
+            works = name == "First Source"
+            state.setdefault("sources", {})[name] = {"state": "ok", "message": "Connected"} if works else {"state": "error", "message": "Didn't answer within 10 seconds"}
+            return self.json(200, sources()) if works else self.json(502, {"error": f"{name} didn't answer within 10 seconds.", "code": "source_timeout"})
         if urlsplit(self.path).path == "/match":
             time.sleep(.5)
             return self.json(200, {"results": [{"song": LISTED.get((s["artists"][0], s["title"]))} for s in json.loads(body)["songs"]]})

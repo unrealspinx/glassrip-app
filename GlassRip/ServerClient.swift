@@ -188,7 +188,6 @@ struct AudioSource: Decodable, Identifiable, Equatable {
     var enabled: Bool
     var status: Status?
 
-    var roleName: String { role == "audio-resolver" ? "Audio Resolver" : role ?? "Unknown" }
     var statusText: String { !enabled ? "Off" : status?.message ?? "Not used yet" }
 }
 

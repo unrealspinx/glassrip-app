@@ -333,7 +333,6 @@ struct NowPlayingView: View {
                     Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
                 }
                 AddToPlaylistMenu(model: model, songs: [PlaylistSong(track)])
-                GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
                 if model.canChooseCopy(track) {
                     copyToggle(.lossless, "Lossless", LosslessIcon.menu, track)
                     copyToggle(.atmos, "Dolby Atmos", LosslessIcon.atmos, track)
@@ -365,9 +364,11 @@ struct NowPlayingView: View {
                         player.artworkChanged()
                     }
                 }
+                // Last, because nothing in these names hangs below the line: a "y" or "p" there makes the menu look tighter at the bottom.
+                GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
             }
             if track.isSaved {
-                Button("Delete from Library", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
             if let status = statusLine { Section { Text(status) } }
         } label: {
