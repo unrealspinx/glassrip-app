@@ -181,7 +181,7 @@ final class AppModel {
     }
 
     func track(forKey key: String?) -> Track? {
-        guard let key else { return nil }
+        guard let key, !tracks.isEmpty else { return nil }  // reading `tracks` also keeps the screens up to date: they don't see the index
         return keyIndex[key]
     }
 

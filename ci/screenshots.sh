@@ -52,6 +52,8 @@ playlist_shots() {
   shot 21d-playlist-second -previewPlaylist "Late Train Home"
   launch -previewPlaylist "Paper Mornings" -previewLossless YES; sleep 7; snap 22-switching; sleep 22; snap 22b-lossless
   launch -previewPlayName "Mira Vale - Half a Map.m4a"; sleep 9; snap 23-home
+  launch -previewPlayName "Tin Harbor - Ferry Song.m4a" -previewScrollEnd YES; sleep 10; snap 23c-home-end
+  shot 21e-album-end -previewPage "Color Field" -previewScrollEnd YES
   shot 23b-library -previewTab library
   for shelf in Playlists Artists Albums Songs Favorites; do shot "24-$shelf" -previewTab library -previewShelf "$shelf"; done
   shot 25-lastfm -previewLastFM YES

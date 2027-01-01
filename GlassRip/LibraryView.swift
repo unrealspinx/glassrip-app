@@ -156,6 +156,7 @@ struct NewPlaylistMenu: View {
             Button("New Playlist…", systemImage: "music.note.list") { model.playlists.naming = [] }
             Button("Import Playlist…", systemImage: "square.and.arrow.down") { model.playlists.importing = .choose }
         }
+        .tint(.primary)
     }
 }
 
@@ -313,6 +314,7 @@ struct LibraryShelfView: View {
                 Menu("Sort", systemImage: "arrow.up.arrow.down") {
                     Picker("Sort", selection: $order) { ForEach(SongOrder.allCases) { Text($0.rawValue).tag($0) } }
                 }
+                .tint(.primary)
             }
         }
     }

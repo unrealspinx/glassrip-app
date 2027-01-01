@@ -513,6 +513,7 @@ struct PageActions: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)  // the button keeps its size at the largest text sizes
                     .foregroundStyle(.paper)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .frame(width: 116, height: 44)
                     .background(.ink, in: .capsule)
                     .contentShape(.capsule)
@@ -532,6 +533,7 @@ struct PageActions: View {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.ink)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .contentShape(.circle)
@@ -562,6 +564,7 @@ struct PageSongRow<More: View>: View {
     var playCopy: ((LosslessPolicy.Copy) -> Void)?
     /// More for the song's menu.
     @ViewBuilder var more: () -> More
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.openPage) private var openPage
 
     private var playable: Bool { song.queued != nil }
@@ -613,7 +616,7 @@ struct PageSongRow<More: View>: View {
                             .foregroundStyle(.secondary)
                             .accessibilityLabel("Saved on iPhone")
                     }
-                    if albumArtists == nil, let duration = song.duration, duration > 0 {
+                    if albumArtists == nil, !textSize.isAccessibilitySize, let duration = song.duration, duration > 0 {
                         Text(PlaybackScrubber.format(duration))
                             .font(.subheadline.monospacedDigit())
                             .foregroundStyle(.secondary)

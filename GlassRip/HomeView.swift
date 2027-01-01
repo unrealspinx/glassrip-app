@@ -89,6 +89,9 @@ struct HomeView: View {
                 }
                 .padding(.bottom, 24)
             }
+            #if DEBUG
+            .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
+            #endif
             .navigationTitle("Home")
             .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
             .libraryChrome(openSettings: actions.openSettings, reload: model.reload)

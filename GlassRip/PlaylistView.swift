@@ -153,8 +153,8 @@ struct PlaylistView: View {
             && progress.saved == progress.songs - progress.missing
         let isBusy = !isDone && playlist.paused != true && progress.waiting + progress.unfound > 0 && store.problem == nil
         return PageActions(enabled: shown.contains { $0.page.queued != nil },
-                           plus: { isBusy ? store.setPaused(true, id) : store.downloadAll(id) },
-                           plusEnabled: !isDone && model.client != nil,
+                           plus: { if isBusy { store.setPaused(true, id) } else if !isDone { store.downloadAll(id) } },
+                           plusEnabled: isDone || model.client != nil,
                            plusSymbol: isDone ? "checkmark" : isBusy ? "pause.fill" : "arrow.down",
                            plusLabel: isDone ? "Downloaded" : isBusy ? "Pause Downloads" : "Download All") { play(shown, shuffled: $0) }
     }
