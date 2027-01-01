@@ -37,6 +37,8 @@ struct NowPlayingView: View {
     /// Behind the lyrics and the queue the animated artwork is blurred unless this is turned off in Settings.
     @AppStorage("blurAnimatedCover") private var blurCanvas = true
     @AppStorage("darkenPlayer") private var darkens = true
+    /// The colours of the animated artwork's first frame, for the colour of the text over it.
+    @State private var motionStill: MeltingStill?
 
     var body: some View {
         if let track = player.current {
@@ -44,7 +46,12 @@ struct NowPlayingView: View {
                 .foregroundStyle(.ink)
                 .tint(.ink)
                 .background { backdrop(track) }
-                .environment(\.colorScheme, isLight ? .light : .dark)
+                .environment(\.colorScheme, isLight || darkInk ? .light : .dark)
+                .task(id: motion) {
+                    let url = motion
+                    motionStill = nil
+                    if let url { motionStill = await MeltingStill.frame(of: url) }
+                }
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
                     AudioQualitySettingsView(codecs: model.losslessCodecs, quality: player.shownQuality)
@@ -455,6 +462,14 @@ struct NowPlayingView: View {
 
     /// A white cover: the player is white, with black text.
     private var isLight: Bool { backgroundMotion == nil && coverStill?.isLight == true }
+
+    /// With the bottom of the player not darkened, its text and controls turn black over colours too light for
+    /// white. Only beside the artwork: the lyrics and the queue have their own dark background. The status bar,
+    /// over the top of the cover, stays as it is.
+    private var darkInk: Bool {
+        guard !darkens, shown == .artwork, fillsTop else { return false }
+        return (backgroundMotion == nil ? coverStill : motionStill)?.readsBlack == true
+    }
 
     /// Covers fill the top of the player, except in landscape.
     private var fillsTop: Bool { verticalSizeClass != .compact }

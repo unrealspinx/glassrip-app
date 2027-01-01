@@ -168,7 +168,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Player")
                 } footer: {
-                    Text("Darkening keeps the title and controls readable over bright covers. Turn it off to keep the cover's own colours.\n\nAn animated cover also plays behind the lyrics and the queue. Turn blurring off to see it clearly there, dimmed so the words stay readable.")
+                    Text("Darkening keeps the title and controls readable over bright covers. Turn it off to keep the cover's own colours; the title and controls then turn black over light ones.\n\nAn animated cover also plays behind the lyrics and the queue. Turn blurring off to see it clearly there, dimmed so the words stay readable.")
                 }
 
                 Section {

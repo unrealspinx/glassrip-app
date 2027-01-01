@@ -49,6 +49,15 @@ def photo(x, y):
     return tuple(max(0, min(255, int(c + grain + wave))) for c in (red, green, blue))
 
 
+def pale(x, y):
+    """Pink at the sides and nearly white in the middle, down to the edge."""
+    if (x - .5) ** 2 + (y - .3) ** 2 < .03:
+        return 255, 252, 252
+    mix = max(0.0, 1 - abs(x - .55) * 2.6) if y > .42 else 0.0
+    mix = min(1.0, mix * 1.5)
+    return tuple(int(a + (b - a) * mix) for a, b in zip((226, 48, 140 - 60 * x), (252, 246, 248)))
+
+
 def poster(ground, shape, low):
     """A flat drawn cover: a disc over two bands of colour."""
     def color(x, y):
@@ -58,7 +67,7 @@ def poster(ground, shape, low):
     return color
 
 
-COVERS = {"stripes": stripes, "white": white, "dark": dark, "photo": photo,
+COVERS = {"stripes": stripes, "pale": pale, "white": white, "dark": dark, "photo": photo,
           "p0": poster((32, 54, 92), (236, 120, 84), (18, 30, 58)), "p1": poster((206, 88, 70), (250, 224, 170), (132, 42, 48)),
           "p2": poster((38, 104, 96), (238, 190, 90), (16, 58, 60)), "p3": poster((118, 84, 150), (244, 176, 190), (62, 40, 98)),
           "p4": poster((222, 168, 72), (70, 48, 60), (164, 92, 44)), "p5": poster((84, 130, 176), (244, 240, 226), (40, 70, 116))}
@@ -147,7 +156,7 @@ def main():
         w.writeframes(second * 120)
     made = covers(tmp)
     for title, cover, clip in (("Harbor Lights", "photo", False), ("Night Shift", "dark", False), ("White Room", "white", False),
-                               ("Moving Tide", "stripes", True), ("Color Field", "stripes", False)):
+                               ("Moving Tide", "stripes", True), ("Color Field", "stripes", False), ("Pink Crest", "pale", False)):
         audio = docs / f"Sample Artist - {title}.m4a"
         subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(wav), str(audio)], check=True)
         Path(f"{audio}.jpg").write_bytes(made[cover].read_bytes())

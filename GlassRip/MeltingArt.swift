@@ -78,6 +78,24 @@ enum ArtFlow {
         return even
     }
 
+    /// Whether black text reads clearly better than white over these colours when they aren't darkened. It is
+    /// judged by the worst spot for each: the brightest colours for white, the darkest for black. White stays
+    /// unless it is hard to read somewhere and black is much better everywhere.
+    static func blackReadsBetter(on edge: [SIMD3<Float>]) -> Bool {
+        func luminance(_ color: SIMD3<Float>) -> Float {
+            func linear(_ value: Float) -> Float {
+                let v = value / 255
+                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(color.x) + 0.7152 * linear(color.y) + 0.0722 * linear(color.z)
+        }
+        guard !edge.isEmpty else { return false }
+        let sorted = edge.map(luminance).sorted()
+        let white = 1.05 / (sorted[sorted.count * 9 / 10] + 0.05)  // contrast ratios, as WCAG counts them
+        let black = (sorted[sorted.count / 10] + 0.05) / 0.05
+        return white < 3 && black > white * 1.5
+    }
+
     static func light(_ color: SIMD3<Float>) -> Float {
         (0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z) / 255
     }
@@ -262,6 +280,8 @@ struct MeltingStill: Equatable {
     let end: CGImage?
     /// A white cover, with a white bottom edge: the text over it is black.
     let isLight: Bool
+    /// With "Darken Bottom of Player" off, black text reads better than white over this cover's colours.
+    let readsBlack: Bool
     /// How dark the flow has to be for white text. None over dark colours, which stay as they are.
     let shade: Double
 
@@ -272,7 +292,7 @@ struct MeltingStill: Equatable {
         let shown = image.cgImage.map { Self.cut($0, to: aspect) }
         let plain = clean?.cgImage.map { Self.cut($0, to: aspect) }
         guard let shown, let edge = ArtFlow.edge(of: plain ?? shown) else {
-            (flow, melt, top, topMelt, end, isLight, shade) = (nil, nil, nil, nil, nil, false, 0.4)
+            (flow, melt, top, topMelt, end, isLight, readsBlack, shade) = (nil, nil, nil, nil, nil, false, false, 0.4)
             return
         }
         let picture = plain ?? shown
@@ -284,6 +304,7 @@ struct MeltingStill: Equatable {
         let lights = edge.map { ArtFlow.light($0) }.sorted()
         // Nine tenths of the edge are bright, and so is the picture as a whole.
         isLight = lights[lights.count / 10] > 0.75 && ArtFlow.light(of: picture) > 0.5
+        readsBlack = isLight || ArtFlow.blackReadsBetter(on: edge)
         shade = isLight ? 0 : max(0, 1 - 0.42 / max(Double(lights[lights.count * 3 / 4]), 0.01))
     }
 
