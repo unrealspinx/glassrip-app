@@ -45,6 +45,10 @@ fi
 playlist_shots() {
   shot 20-import -previewImport choose
   shot 20b-import-found -previewImport "https://open.spotify.com/playlist/0000000000000000000000"
+  printf '\xef\xbb\xbfMira Vale - Half a Map\nTin Harbor - Ferry Song\nOdd Lanterns - Good Evening, Moth\n' > "$DATA/Documents/Rainy Days.txt"
+  rm -f "$LOG"
+  launch -previewImport "Rainy Days.txt" -previewAdd YES; sleep 14; snap 20c-from-text-file
+  grep -h "playlist: " "$LOG" | sed 's/playlist: /playlist: from the text file: /' || true
   python3 ci/fixtures.py playlists "$DATA/Library/Application Support/Playlists"
   rm -f "$LOG"
   launch -previewPlaylist "Paper Mornings"; sleep 7; snap 21-playlist-downloading; sleep 24; snap 21b-playlist

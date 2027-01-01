@@ -112,7 +112,10 @@ final class PlaylistStore {
     /// Songs and pictures that didn't work since the last start: not tried again until the next.
     @ObservationIgnored private var tried: Set<UUID> = []
     @ObservationIgnored private var unanswered: [UUID: Int] = [:]
-    @ObservationIgnored private var refusals = 0
+    /// Songs refused one after another. Five in a row aren't the songs' fault: YouTube is probably slowing the computer down.
+    @ObservationIgnored private var refused: [(song: PlaylistSong.ID, playlist: Playlist.ID, counted: Bool)] = []
+    /// After that, nothing goes on by itself before this time. Try Again does.
+    @ObservationIgnored private var restsUntil = Date.distantPast
 
     private static var folder: URL {
         URL.applicationSupportDirectory.appending(path: "Playlists", directoryHint: .isDirectory)
@@ -320,7 +323,7 @@ final class PlaylistStore {
 
     /// Goes on with whatever is missing. Does nothing while it is already at it.
     func resume() {
-        guard work == nil, !all.isEmpty, model?.client != nil else { return }
+        guard work == nil, !all.isEmpty, model?.client != nil, Date.now >= restsUntil else { return }
         restart()
     }
 
@@ -329,7 +332,8 @@ final class PlaylistStore {
         run += 1
         tried = []
         unanswered = [:]
-        refusals = 0
+        refused = []
+        restsUntil = .distantPast
         problem = nil
         activity = nil
         let mine = run
@@ -346,7 +350,7 @@ final class PlaylistStore {
         while !Task.isCancelled {
             do {
                 guard let model, model.client != nil else { return }
-                while model.request != nil || model.bulk != nil { try await Task.sleep(for: .milliseconds(500)) }  // what was tapped goes first
+                while model.request != nil || model.bulk != nil || model.isPreparingNext { try await Task.sleep(for: .milliseconds(500)) }  // what was tapped goes first, and the song that plays next
                 let went = try await takeStep()
                 try Task.checkCancellation()
                 unreachable = 0
@@ -501,13 +505,17 @@ final class PlaylistStore {
         activity = .downloading(job.playlist, job.song.id, lossless: job.lossless)
         do {
             try await download(job, model: model)
-            refusals = 0
+            refused = []
         } catch let error as ServerError where error.code != "bad_token" && error.code != "server_outdated" {
             Diagnostics.log("playlist: \(job.result.key) failed: \(error.message)")
             tried.insert(job.song.id)
             if job.replacing == nil { change(job.song.id, in: job.playlist) { $0.failures = ($0.failures ?? 0) + 1 } }
-            refusals += 1
-            if refusals >= 5 { throw error }  // not one song's fault
+            refused.append((job.song.id, job.playlist, job.replacing == nil))
+            if refused.count >= 5 {
+                for entry in refused where entry.counted { change(entry.song, in: entry.playlist) { $0.failures = max(0, ($0.failures ?? 1) - 1) } }
+                restsUntil = .now + 15 * 60
+                throw error
+            }
         }
         return true
     }
@@ -543,7 +551,7 @@ final class PlaylistStore {
             let saved = try Library.save(audioAt: file, as: state.filename ?? "Track.m4a", info: info,
                                          syncedLyrics: state.lyrics?.synced, artwork: state.artworkData)
             Diagnostics.log("playlist: saved \(state.key) as \(saved.lastPathComponent), \(state.audioQuality?.label ?? "ordinary copy")")
-            model.reload()
+            model.noteSaved(saved)
             Task { await model.saveMotion(from: "tracks/\(state.key)/motion", for: saved, client: reached.client) }
         }
     }
@@ -555,7 +563,7 @@ final class PlaylistStore {
         let audio = try Library.replace(track, with: file, named: state.filename ?? track.fileName, quality: state.audioQuality)
         Diagnostics.log("playlist: \(state.key) is now \(state.audioQuality?.label ?? "lossless")")
         let wasHere = model.player.isCurrent(track)
-        model.reload()
+        model.noteSaved(audio, insteadOf: track)
         guard let new = model.tracks.first(where: { $0.audioURL == audio }) else { return }
         if wasHere { model.player.swap(to: new) } else { model.player.refile(track, as: new) }  // paused: goes on with the new file
     }

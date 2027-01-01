@@ -321,6 +321,9 @@ struct PlaylistView: View {
                     })) {
                         Label { Text("Lossless Downloads") } icon: { LosslessIcon.menu }
                     }
+                    if playlist.lossless == true, playlist.songs.contains(where: { $0.noLossless == true }) {
+                        Button("Look Again for Lossless", systemImage: "arrow.clockwise") { store.setLossless(true, id) }
+                    }
                 }
                 Section {
                     Button("Rename…", systemImage: "pencil") {

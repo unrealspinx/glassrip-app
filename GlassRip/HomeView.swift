@@ -250,7 +250,7 @@ struct LibraryStatus: View {
                 .contextMenu { Button("Cancel Download", systemImage: "xmark", role: .destructive) { model.cancelSaving(item) } }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
     }
 
     private func clear(_ notice: Notice) async {

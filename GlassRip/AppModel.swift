@@ -104,6 +104,9 @@ final class AppModel {
     @ObservationIgnored private var bulkKey: String?
     @ObservationIgnored private var prefetches: [String: Prefetch] = [:]
     @ObservationIgnored private var prefetchTask: Task<Void, Never>?
+    @ObservationIgnored private var prefetching = 0
+    /// The song that plays next is being prepared or sent: playlists wait for it.
+    var isPreparingNext: Bool { prefetching > 0 }
 
     /// The song whose other copy is being fetched after the Lossless or Dolby Atmos switch, and why that didn't work.
     private(set) var copySwitching: String?
@@ -175,6 +178,17 @@ final class AppModel {
 
     func reload() {
         tracks = Library.load()
+        index()
+    }
+
+    /// One more song is saved, or a song's file was replaced: the others aren't read again.
+    func noteSaved(_ audio: URL, insteadOf old: Track? = nil) {
+        let track = Library.track(for: audio)
+        if let old, let at = tracks.firstIndex(where: { $0.id == old.id }) { tracks[at] = track } else { tracks.insert(track, at: 0) }
+        index()
+    }
+
+    private func index() {
         titleIndex = Dictionary(grouping: tracks) { Names.baseTitle($0.title) }
         keyIndex = Dictionary(tracks.compactMap { track in track.key.map { ($0, track) } }) { first, _ in first }
         player.sync(with: tracks + saving.map(\.track) + streamed.values.map(\.item.track))
@@ -679,6 +693,8 @@ final class AppModel {
     }
 
     private func prefetch(_ result: SearchResult, client: ServerClient) async {
+        prefetching += 1
+        defer { prefetching -= 1 }
         do {
             var state = try await client.resolve(result.url, prefetch: true)
             Diagnostics.log("prefetch \(state.key): \(state.stage ?? "?") on the computer")

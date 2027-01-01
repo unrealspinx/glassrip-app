@@ -115,7 +115,7 @@ final class LastFM {
     }
 
     func heard(_ track: Track, listened: Double, of duration: Double, since started: Date) {
-        guard isOn, session != nil, counted != started, Scrobble.counts(listened: listened, of: duration),
+        guard isOn, user != nil, counted != started, Scrobble.counts(listened: listened, of: duration),
               let artist = track.info.artists?.first ?? track.artist else { return }
         counted = started
         pending.append(Scrobble(artist: artist, title: track.title, album: track.album, duration: Int(duration), time: Int(started.timeIntervalSince1970)))
@@ -133,7 +133,8 @@ final class LastFM {
             do {
                 _ = try await send(Scrobble.fields(batch).merging(["method": "track.scrobble", "sk": session]) { first, _ in first })
             } catch let problem as Problem where problem.code == 9 {
-                signOut()
+                self.session = nil  // the name stays, so what is heard meanwhile is kept
+                UserDefaults.standard.removeObject(forKey: "lastfmSession")
                 notice = Notice(kind: .error, message: "Last.fm signed GlassRip out. Sign in again; the songs you heard since are kept.")
                 return
             } catch let problem as Problem where !LastFMRequest.isTemporary(problem.code) {

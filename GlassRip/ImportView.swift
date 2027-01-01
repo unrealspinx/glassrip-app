@@ -52,6 +52,12 @@ struct ImportView: View {
                     link = given
                     await readLink()
                 }
+                #if DEBUG
+                if UserDefaults.standard.bool(forKey: "previewAdd"), !drafts.isEmpty {  // as if the check mark was tapped
+                    try? await Task.sleep(for: .seconds(1))
+                    add()
+                }
+                #endif
             }
         }
         .interactiveDismissDisabled(!drafts.isEmpty)

@@ -67,8 +67,8 @@ struct LibraryView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 20)
-            Divider().padding(.leading, 64)
+            .padding(.horizontal, 16)
+            Divider().padding(.leading, 60)
         }
         if model.tracks.isEmpty, model.playlists.all.isEmpty {
             ContentUnavailableView {
@@ -84,7 +84,7 @@ struct LibraryView: View {
             Text("Recently Added")
                 .font(.title3.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 22)
                 .padding(.bottom, 10)
             LibraryGrid {
@@ -96,7 +96,7 @@ struct LibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
         }
     }
 
@@ -277,7 +277,7 @@ struct LibraryShelfView: View {
     private var albums: some View {
         ScrollView {
             LibraryGrid { ForEach(model.savedAlbums) { AlbumLink(model: model, track: $0, size: nil) } }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.bottom, 24)
         }
         .overlay { if model.savedAlbums.isEmpty { ContentUnavailableView("No albums yet", systemImage: "square.stack") } }

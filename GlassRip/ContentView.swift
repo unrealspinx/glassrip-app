@@ -78,8 +78,9 @@ struct ContentView: View {
             showSettings = true
             Task { await model.checkServer() }
         })
-        .onChange(of: model.request != nil && model.request?.failure == nil) { _, preparing in
+        .onChange(of: (model.request != nil && model.request?.failure == nil) || model.playlists.activity != nil) { _, preparing in
             // Spotify tracks can take half a minute to prepare with nothing playing; auto-lock would suspend the app.
+            // So can a playlist, which takes minutes.
             UIApplication.shared.isIdleTimerDisabled = preparing
         }
     }
@@ -221,12 +222,16 @@ struct ContentView: View {
         }
         switch defaults.string(forKey: "previewImport") {
         case "choose": model.playlists.importing = .choose
+        case let file? where file.hasSuffix(".txt"): model.playlists.importing = .file(URL.documentsDirectory.appending(path: file))
         case let link?: model.playlists.importing = .link(link)
         case nil: break
         }
         if let name = defaults.string(forKey: "previewPlaylist"), let playlist = model.playlists.all.first(where: { $0.name == name }) {
             if defaults.bool(forKey: "previewLossless") { model.playlists.setLossless(true, playlist.id) }
-            openMusicPage(.saved(playlist.id))
+            Task {  // once the window is there, as after a tap
+                try? await Task.sleep(for: .seconds(1))
+                openMusicPage(.saved(playlist.id))
+            }
         }
         if let name = defaults.string(forKey: "previewShelf"), let shelf = LibraryShelf(rawValue: name) { openMusicPage(.shelf(shelf)) }
         if let name = defaults.string(forKey: "previewPage") {
@@ -282,13 +287,13 @@ struct Shelf<Tiles: View>: View {
             }
             .font(.title3.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 16)
 
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) { tiles() }
                     .scrollTargetLayout()
             }
-            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
         }
