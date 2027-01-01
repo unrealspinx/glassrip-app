@@ -36,6 +36,7 @@ struct NowPlayingView: View {
     @State private var coverStill: MeltingStill?
     /// Behind the lyrics and the queue the animated artwork is blurred unless this is turned off in Settings.
     @AppStorage("blurAnimatedCover") private var blurCanvas = true
+    @AppStorage("darkenPlayer") private var darkens = true
 
     var body: some View {
         if let track = player.current {
@@ -90,7 +91,7 @@ struct NowPlayingView: View {
             ArtworkBackdrop(url: track.artworkURL, light: isLight)
             if fillsTop, shown == .artwork, backgroundMotion == nil {
                 // The cover goes from edge to edge, and its bottom colours flow down the whole player.
-                MeltingArt(still: coverStill, drop: MeltingArt.statusBar, room: 408)  // the title and controls
+                MeltingArt(still: coverStill, drop: MeltingArt.statusBar, room: 408, darkens: darkens)  // room for the title and controls
                     .transition(.opacity)
             }
             if let backgroundMotion {
@@ -99,10 +100,10 @@ struct NowPlayingView: View {
                 ZStack {
                     MotionArtworkView(url: backgroundMotion, isPlaying: player.isPlaying)
                     if shown == .artwork {
-                        LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.4),
+                        if darkens { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .clear, location: 0.4),
                                                .init(color: .black.opacity(0.35), location: 0.62),
                                                .init(color: .black.opacity(0.7), location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
+                                       startPoint: .top, endPoint: .bottom) }
                     } else {
                         if blurCanvas { Rectangle().fill(.thinMaterial) }
                         Color.black.opacity(blurCanvas ? 0.2 : 0.45)

@@ -33,6 +33,10 @@ song() { echo "Sample Artist - $1.m4a"; }
 # Settings and Sources, and what the restart button shows when it works and when the computer can't be reached.
 if [ "${ONLY:-}" = settings ]; then
   shot 13-settings -previewSettings YES
+  for cover in "Color Field" "Harbor Lights" "Moving Tide"; do
+    shot "33-darkened-$cover" -previewPlayName "$(song "$cover")" -previewPlayer artwork
+    shot "33b-plain-$cover" -previewPlayName "$(song "$cover")" -previewPlayer artwork -darkenPlayer NO
+  done
   shot 13b-sources -previewSources YES
   launch -previewSources YES -previewTests YES; sleep 3; snap 13d-testing; sleep 3; snap 13e-tested
   launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 5; snap 15b-restarted

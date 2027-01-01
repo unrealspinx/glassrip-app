@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var usage: Library.Usage?
     @AppStorage("blurAnimatedCover") private var blurAnimatedCover = true
+    @AppStorage("darkenPlayer") private var darkenPlayer = true
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
     @AppStorage(StreamFormat.storageKey) private var format = StreamFormat.opus.rawValue
     @State private var scanning = false
@@ -162,11 +163,12 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Darken Bottom of Player", isOn: $darkenPlayer)
                     Toggle("Blur Animated Covers", isOn: $blurAnimatedCover)
                 } header: {
                     Text("Player")
                 } footer: {
-                    Text("When a song has an animated cover, it plays behind the lyrics and the queue. Turn this off to see it clearly, dimmed so the words stay readable.")
+                    Text("Darkening keeps the title and controls readable over bright covers. Turn it off to keep the cover's own colours.\n\nAn animated cover also plays behind the lyrics and the queue. Turn blurring off to see it clearly there, dimmed so the words stay readable.")
                 }
 
                 Section {

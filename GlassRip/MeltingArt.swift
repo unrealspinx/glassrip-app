@@ -339,6 +339,8 @@ struct MeltingArt: View {
     var drop: CGFloat = 0
     /// How much of the view has to stay free below the cover. A shorter phone's cover starts higher for it.
     var room: CGFloat = 0
+    /// Whether the flow below the cover is darkened for white text.
+    var darkens = true
 
     /// How far the colours go above a page that is pulled down: more than it can be pulled.
     private static let rise: CGFloat = 1200
@@ -379,7 +381,7 @@ struct MeltingArt: View {
                         .frame(width: width, height: cover)
                         .offset(y: start)
                 }
-                if let shade = still?.shade, shade > 0 { darkening(shade, from: seam / max(height, 1), width / max(height, 1)) }
+                if darkens, let shade = still?.shade, shade > 0 { darkening(shade, from: seam / max(height, 1), width / max(height, 1)) }
             }
             .frame(width: width, height: height, alignment: .top)
             .clipped()

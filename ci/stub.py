@@ -170,7 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             name = json.loads(body)["id"]
             works = name == "First Source"
             state.setdefault("sources", {})[name] = {"state": "ok", "message": "Connected"} if works else {"state": "error", "message": "Didn't answer within 10 seconds"}
-            return self.json(200, sources()) if works else self.json(502, {"error": f"{name} didn't answer within 10 seconds.", "code": "source_timeout"})
+            return self.json(200, sources()) if works or name.startswith("Second") else self.json(502, {"error": f"{name} didn't answer within 10 seconds.", "code": "source_timeout"})
         if urlsplit(self.path).path == "/match":
             time.sleep(.5)
             return self.json(200, {"results": [{"song": LISTED.get((s["artists"][0], s["title"]))} for s in json.loads(body)["songs"]]})

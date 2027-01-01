@@ -12,6 +12,7 @@ struct SourcesView: View {
     /// The source being tested, and how the last test of each one ended: shown on its button for a moment.
     @State private var testing: AudioSource.ID?
     @State private var tested: [AudioSource.ID: Bool] = [:]
+    @State private var fading: [AudioSource.ID: Task<Void, Never>] = [:]
 
     var body: some View {
         Form {
@@ -96,7 +97,9 @@ struct SourcesView: View {
             }
             #endif
         }
-        .sensoryFeedback(trigger: tested) { _, now in now.isEmpty ? nil : now.values.contains(false) ? .error : .success }
+        .sensoryFeedback(trigger: tested) { old, now in  // only for the test that just ended
+            now.first { old[$0.key] != $0.value }.map { $0.value ? .success : .error }
+        }
         .refreshable { await reload() }
         .sheet(isPresented: $isAdding) {
             AddSourceView(model: model) { list = $0 }
@@ -138,24 +141,26 @@ struct SourcesView: View {
 
     private func test(_ source: AudioSource) {
         guard !isBusy else { return }
+        fading[source.id]?.cancel()
         testing = source.id
         tested[source.id] = nil
         change(reloadOnFailure: true) {
             try await $0.testSource(source.id)
-        } ended: { worked in
+        } ended: { answered, isFresh in
             testing = nil
-            tested[source.id] = worked
-            if !worked, source.enabled, list?.sources.first(where: { $0.id == source.id })?.status?.state == "error" { problem = nil }  // its own line says it
-            Task {
+            let failed = isFresh && list?.sources.first { $0.id == source.id }?.status?.state == "error"
+            tested[source.id] = answered && !failed
+            if failed, source.enabled { problem = nil }  // its own line says what went wrong
+            fading[source.id] = Task {
                 try? await Task.sleep(for: .seconds(5))
-                tested[source.id] = nil
+                if !Task.isCancelled { tested[source.id] = nil }
             }
         }
     }
 
     /// Runs a change on the computer and shows its answer: the whole list as it is now.
     private func change(reloadOnFailure: Bool = false, _ send: @escaping (ServerClient) async throws -> SourceList,
-                        ended: @escaping (Bool) -> Void = { _ in }) {
+                        ended: @escaping (_ worked: Bool, _ isFresh: Bool) -> Void = { _, _ in }) {
         guard !isBusy else { return }
         isBusy = true
         Task {
@@ -163,11 +168,13 @@ struct SourcesView: View {
             do {
                 list = try await model.reach(send).answer
                 problem = nil
-                ended(true)
+                ended(true, true)
             } catch {
+                problem = nil
                 if reloadOnFailure { await reload() }  // the source's status says what went wrong
+                let isFresh = reloadOnFailure && problem == nil
                 problem = ServerClient.describe(error)
-                ended(false)
+                ended(false, isFresh)
             }
         }
     }
