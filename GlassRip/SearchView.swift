@@ -308,7 +308,7 @@ struct SearchTab: View {
         AddToPlaylistMenu(model: model, songs: [PlaylistSong(result)])
         GoToButtons(album: MusicPage.albumPage(of: result), artists: MusicPage.artistPages(of: result)) { openPage($0) }
         Button("Copy Link", systemImage: "link") { UIPasteboard.general.string = result.url }
-        if model.savedTrack(for: result)?.isSaved != true, TrackID.key(for: result.url) == result.key {
+        if TrackID.key(for: result.url) == result.key {
             CopyButtons { copy in if model.ask(for: copy, of: result) { play(result) } }
         }
     }

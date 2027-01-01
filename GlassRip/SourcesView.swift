@@ -104,10 +104,11 @@ struct SourcesView: View {
         .sheet(isPresented: $isAdding) {
             AddSourceView(model: model) { list = $0 }
         }
-        .confirmationDialog("Remove \(removing?.name ?? "this source")?", isPresented: Binding(
+        .alert("Remove \(removing?.name ?? "this source")?", isPresented: Binding(
             get: { removing != nil },
             set: { if !$0 { removing = nil } }
-        ), titleVisibility: .visible, presenting: removing) { source in
+        ), presenting: removing) { source in
+            Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { change { try await $0.removeSource(source.id) } }
         } message: { _ in
             Text("The computer forgets its URL. Audio it already prepared from it is kept, and songs saved on this iPhone stay.")

@@ -489,7 +489,9 @@ final class PlaylistStore {
                 let wanted = lossless && song.noLossless != true
                 if let track = model.saved(song) {
                     guard track.isSaved else { continue }  // streaming right now: looked at again when the next song starts
-                    if switches == nil, wanted, track.info.audioQuality?.losslessBadge == nil {
+                    // A song set to Dolby Atmos or back to Opus by hand keeps that copy.
+                    let byHand = LosslessPolicy.copy(for: track.key).map { $0 != .lossless } ?? false
+                    if switches == nil, wanted, !byHand, track.info.audioQuality?.losslessBadge == nil {
                         switches = Job(playlist: playlist.id, song: song, result: result, replacing: track, lossless: true)
                     }
                 } else if song.skipped != true {
@@ -560,12 +562,7 @@ final class PlaylistStore {
     private func replace(_ old: Track, with file: URL, state: PreparedTrack, model: AppModel) async throws {
         while model.player.isPlaying, model.player.isCurrent(old) { try await Task.sleep(for: .seconds(1)) }
         guard let track = model.tracks.first(where: { $0.id == old.id }) else { return }  // deleted meanwhile
-        let audio = try Library.replace(track, with: file, named: state.filename ?? track.fileName, quality: state.audioQuality)
-        Diagnostics.log("playlist: \(state.key) is now \(state.audioQuality?.label ?? "lossless")")
-        let wasHere = model.player.isCurrent(track)
-        model.noteSaved(audio, insteadOf: track)
-        guard let new = model.tracks.first(where: { $0.audioURL == audio }) else { return }
-        if wasHere { model.player.swap(to: new) } else { model.player.refile(track, as: new) }  // paused: goes on with the new file
+        try model.replaceFile(of: track, with: file, state: state)
     }
 }
 

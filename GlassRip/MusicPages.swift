@@ -647,7 +647,7 @@ struct PageSongRow<More: View>: View {
             if let saved = song.saved {
                 ShareLink(item: saved.audioURL)
             }
-            if let playCopy, song.result != nil, song.saved?.isSaved != true { CopyButtons(play: playCopy) }
+            if let playCopy, song.result != nil { CopyButtons(play: playCopy) }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))

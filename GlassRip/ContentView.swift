@@ -484,6 +484,12 @@ struct SongMenu: View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: true) }
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: false) }
         AddToPlaylistMenu(model: model, songs: [PlaylistSong(track)])
+        if model.canChooseCopy(track) {
+            CopyButtons { copy in
+                if !model.player.isCurrent(track) { play() }
+                model.setCopy(copy, for: track)
+            }
+        }
         GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
         Button("Update Details", systemImage: "arrow.clockwise") { updateDetails(track) }
         ShareLink(item: track.audioURL)

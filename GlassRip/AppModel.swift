@@ -815,14 +815,14 @@ final class AppModel {
 
     // MARK: Lossless or Dolby Atmos for one song
 
-    /// The switches in the player's menu need the computer, and the link the song came from. A saved
-    /// song plays the file on this iPhone.
+    /// The switches in a song's menu need the computer, and the link the song came from.
     func canChooseCopy(_ track: Track) -> Bool {
-        !track.isSaved && client != nil && TrackID.key(for: track.info.sourceURL) == track.key && track.key != nil
+        client != nil && TrackID.key(for: track.info.sourceURL) == track.key && track.key != nil
     }
 
-    /// Sets the song playing to Lossless or Dolby Atmos, or back to its ordinary copy. The copy playing goes
-    /// on until the computer has the other one ready, which then takes over at the same moment with the queue as it was.
+    /// Sets a song to Lossless or Dolby Atmos, or back to its ordinary copy. The copy here goes on until the
+    /// computer has the other one ready: a song playing changes at the same moment with the queue as it was,
+    /// and a saved song's file is replaced once the new one has arrived completely.
     func setCopy(_ copy: LosslessPolicy.Copy, for track: Track) {
         guard canChooseCopy(track), let key = track.key, let link = track.info.sourceURL else { return }
         copyTask?.cancel()
@@ -844,6 +844,10 @@ final class AppModel {
             if !copy.matches(playing.info.audioQuality) { setCopy(copy, for: playing) }
             if !player.isPlaying { player.togglePlayPause() }
             return false
+        }
+        if let saved = savedTrack(for: result), saved.isSaved, canChooseCopy(saved) {  // plays as it is until the other copy is here
+            if !copy.matches(saved.info.audioQuality) { setCopy(copy, for: saved) }
+            return true
         }
         LosslessPolicy.choose(copy, for: key)
         askedCopies.insert(key)
@@ -878,12 +882,22 @@ final class AppModel {
         quality?.shownBadge ?? AudioQuality.name(quality?.codec) ?? "Opus"
     }
 
+    /// Puts a completely downloaded copy in the place of a saved song's file, in the player and queue too.
+    func replaceFile(of track: Track, with file: URL, state: PreparedTrack) throws {
+        let audio = try Library.replace(track, with: file, named: state.filename ?? track.fileName, quality: state.audioQuality)
+        Diagnostics.log("copy \(state.key): saved file is now \(state.audioQuality?.label ?? "another copy")")
+        let wasHere = player.isCurrent(track)
+        noteSaved(audio, insteadOf: track)
+        guard let new = tracks.first(where: { $0.audioURL == audio }) else { return }
+        if wasHere { player.swap(to: new) } else { player.refile(track, as: new) }  // paused: goes on with the new file
+    }
+
     private func switchCopy(of key: String, link: String, to copy: LosslessPolicy.Copy, from before: LosslessPolicy.Copy?) async {
         defer { if !Task.isCancelled { copySwitching = nil } }
         do {
             // The copy playing arrives completely first, so asking for the other one can't cut it short.
             while downloads[key] != nil { try await Task.sleep(for: .milliseconds(300)) }
-            guard player.current?.key == key else { return }
+            guard track(forKey: key) != nil || player.current?.key == key else { return }
             let reached = try await reach { try await $0.resolve(link, patient: copy != .ordinary) }
             var state = reached.answer
             while state.stage != "ready" {
@@ -893,7 +907,22 @@ final class AppModel {
                 state = try await nextStatus(after: state, client: reached.client)
             }
             try Task.checkCancellation()
-            guard state.key == key, let playing = player.current, playing.key == key, !playing.isSaved, downloads[key] == nil else { return }
+            guard state.key == key, downloads[key] == nil else { return }
+            if let saved = track(forKey: key) {
+                if !copy.matches(state.audioQuality) {
+                    LosslessPolicy.choose(before, for: key)
+                    copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(saved.title)”. The song on this iPhone stays as it is.")
+                    return
+                }
+                guard state.audioQuality?.shownBadge != saved.info.audioQuality?.shownBadge else { return }
+                guard let size = state.size, size > 0 else { throw ServerError(message: "The computer didn't say how large the audio is.", code: "bad_size") }
+                let file = try await reached.client.download(key, size: size)
+                defer { try? FileManager.default.removeItem(at: file) }  // does nothing once it was moved
+                try Task.checkCancellation()
+                if let old = track(forKey: key) { try replaceFile(of: old, with: file, state: state) }  // nil: deleted meanwhile
+                return
+            }
+            guard let playing = player.current, playing.key == key, !playing.isSaved else { return }
             if !copy.matches(state.audioQuality) {
                 LosslessPolicy.choose(before, for: key)
                 copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(playing.title)”. It keeps playing in \(Self.shortName(playing.info.audioQuality)).")
