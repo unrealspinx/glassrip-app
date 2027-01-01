@@ -53,9 +53,9 @@ struct SavingItem: Identifiable {
 /// key to `downloadKeys`; the file then moves into the library with its sidecars, at once if every byte
 /// has arrived, otherwise when it has. Saved tracks never contact the computer.
 ///
-/// A song picked from search results continues into the results after it (`upNext`). While one
-/// plays, the computer prepares the next, and once the current transfer is done the next one is sent
-/// to the iPhone too ("prefetch").
+/// A song picked on an album or playlist continues into the songs after it (`upNext`). When little is left
+/// to play, the computer names similar songs, which follow (`autoplay`). Only the very next song is prepared
+/// ahead: once the current transfer is done it is sent to the iPhone too ("prefetch").
 @MainActor
 @Observable
 final class AppModel {
@@ -80,8 +80,17 @@ final class AppModel {
 
     @ObservationIgnored private var downloads: [String: StreamDownload] = [:]
     @ObservationIgnored private var requestTask: Task<Void, Never>?
-    /// The search results after the one playing, played next.
+    /// The songs after the one playing on the page it was picked from, played next.
     private(set) var upNext: [SearchResult] = []
+    /// Similar songs the computer named, played when everything else has been.
+    private(set) var autoplay: [SearchResult] = []
+    static let autoplayKey = "autoplay"
+    @ObservationIgnored private var autoplayTask: Task<Void, Never>?
+    /// Songs played since the app opened: Autoplay doesn't pick them again.
+    @ObservationIgnored private var heard: Set<String> = []
+    /// The link Autoplay is starting, and how many it has skipped in a row because they couldn't be prepared.
+    @ObservationIgnored private var autoplayLink: String?
+    @ObservationIgnored private var autoplaySkips = 0
     /// Play Next and Add to Queue, before everything else that follows the song playing.
     private(set) var queued: [QueuedSong] = []
     /// Saved songs by their title without brackets, so matching a song to its saved copy needs no scan.
@@ -129,7 +138,11 @@ final class AppModel {
         }
         player.hasQueued = { [weak self] in self?.queued.isEmpty == false }
         player.playQueued = { [weak self] in self?.playNextQueued() ?? false }
-        player.hasMoreAfterQueue = { [weak self] in self?.upNext.isEmpty == false }
+        player.hasMoreAfterQueue = { [weak self] in
+            guard let self else { return false }
+            return !self.upNext.isEmpty || !self.autoplay.isEmpty
+        }
+        player.trackStarted = { [weak self] in self?.trackStarted($0) }
         player.playAfterQueue = { [weak self] in self?.playNextResult() }
         player.restartStream = { [weak self] track in
             guard let self, let link = track.info.sourceURL, self.client != nil else { return false }
@@ -216,6 +229,7 @@ final class AppModel {
     func play(_ result: SearchResult, in results: [SearchResult] = []) {
         upNext = results.firstIndex(of: result).map { Array(results[($0 + 1)...]) } ?? []
         queued = []
+        clearAutoplay()
         start(result)
     }
 
@@ -330,18 +344,84 @@ final class AppModel {
     }
 
     private func playNextResult() {
-        guard !upNext.isEmpty else { return }
-        start(upNext.removeFirst(), continuing: true)
+        if !upNext.isEmpty { return start(upNext.removeFirst(), continuing: true) }
+        guard let next = autoplay.first else { return }
+        playAutoplay(next)
+        autoplayLink = request == nil ? nil : next.url  // being prepared, and nobody picked it
     }
 
-    /// The search result that plays after this song: the first queued song if it is one, otherwise the
-    /// results after the one picked, unless saved songs are still waiting in the queue.
+    // MARK: Autoplay
+
+    /// Plays a similar song, then the ones after it.
+    func playAutoplay(_ result: SearchResult) {
+        guard let index = autoplay.firstIndex(of: result) else { return }
+        autoplay.removeFirst(index + 1)
+        autoplayLink = nil
+        start(result, continuing: true)
+    }
+
+    /// Autoplay was turned on or off in the queue.
+    func autoplayChanged() {
+        clearAutoplay()
+        if let current = player.current { findSimilar(to: current) }
+        player.queueChanged()
+        discardPrefetches(keeping: nextResult?.key)
+        prefetchNext()
+    }
+
+    private func clearAutoplay() {
+        autoplayTask?.cancel()
+        autoplayTask = nil
+        autoplay = []
+        autoplayLink = nil
+        autoplaySkips = 0
+    }
+
+    private func trackStarted(_ track: Track) {
+        heard.insert(Self.songName(track.title, track.info.artists?.first ?? track.artist))
+        autoplayLink = nil
+        autoplaySkips = 0
+        findSimilar(to: track)
+        if track.isSaved { prefetchNext() }  // a streamed song does this once it has begun
+    }
+
+    /// Asks the computer for songs like this one when fewer than three are left to play. Silent: without an
+    /// answer the music ends where it used to.
+    private func findSimilar(to track: Track) {
+        guard UserDefaults.standard.object(forKey: Self.autoplayKey) as? Bool ?? true, autoplayTask == nil, client != nil,
+              queued.count + player.leftInQueue + upNext.count + autoplay.count < 3 else { return }
+        autoplayTask = Task {
+            do {
+                let found = try await reach { try await $0.radio(after: track) }.answer
+                guard !Task.isCancelled else { return }
+                let coming = (upNext + autoplay).map { Self.songName($0.title, $0.artists?.first) }
+                    + player.queue.map { Self.songName($0.title, $0.info.artists?.first ?? $0.artist) }
+                let known = heard.union(coming)
+                autoplay += found.filter { !known.contains(Self.songName($0.title, $0.artists?.first)) }
+                Diagnostics.log("autoplay: \(found.count) similar songs")
+                autoplayTask = nil
+                player.queueChanged()
+                prefetchNext()
+            } catch {
+                guard !Task.isCancelled else { return }
+                Diagnostics.log("autoplay: \(error.localizedDescription)")
+                autoplayTask = nil
+            }
+        }
+    }
+
+    private static func songName(_ title: String?, _ artist: String?) -> String {
+        Names.baseTitle(title) + "|" + Names.plain(artist)
+    }
+
+    /// The song from the computer that plays after this one: the first queued song if it is one, otherwise the
+    /// first of `upNext`, then of `autoplay`, unless saved songs are still waiting in the queue.
     private var nextResult: SearchResult? {
         if let first = queued.first {
             if case .result(let result) = first { return result }
             return nil
         }
-        return player.hasNextInQueue ? nil : upNext.first
+        return player.hasNextInQueue ? nil : upNext.first ?? autoplay.first
     }
 
     /// Plays a pasted YouTube, YouTube Music, JioSaavn, Spotify or Tidal link.
@@ -349,6 +429,7 @@ final class AppModel {
         let link = TrackID.normalizedLink(text)
         upNext = []
         queued = []
+        clearAutoplay()
         start(key: key(forLink: link), link: link, title: "Link", artist: URL(string: link)?.host(), artworkPath: nil)
     }
 
@@ -357,6 +438,7 @@ final class AppModel {
         cancelRequest()
         upNext = []
         queued = []
+        clearAutoplay()
         discardPrefetches(keeping: nil)
         player.start(track, in: queue)
     }
@@ -471,6 +553,11 @@ final class AppModel {
         } catch {
             guard isActive(original) else { return }
             let failure = ServerClient.describe(error)
+            if autoplayLink == link, error is ServerError, autoplaySkips < 3, player.hasNext {  // nobody picked it: try the next
+                autoplaySkips += 1
+                Diagnostics.log("autoplay skipped \(original.title): \(failure.message)")
+                return player.next()
+            }
             request?.failure = failure
             notice = failure
             Diagnostics.log("request failed: \(failure.message)")

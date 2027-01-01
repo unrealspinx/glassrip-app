@@ -38,6 +38,8 @@ final class Player {
     @ObservationIgnored var playQueued: (() -> Bool)?
     @ObservationIgnored var hasMoreAfterQueue: (() -> Bool)?
     @ObservationIgnored var playAfterQueue: (() -> Void)?
+    /// A song became the one playing.
+    @ObservationIgnored var trackStarted: ((Track) -> Void)?
 
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var stream: StreamDownload?  // keeps the resource loader delegate alive
@@ -127,6 +129,8 @@ final class Player {
     }
 
     private var index: Int? { queue.firstIndex { $0.id == current?.id } }
+    /// Songs after this one in the queue.
+    var leftInQueue: Int { index.map { queue.count - $0 - 1 } ?? 0 }
     var hasNextInQueue: Bool { index.map { $0 + 1 < queue.count } ?? false }
     var hasNext: Bool { hasQueued?() == true || hasNextInQueue || hasMoreAfterQueue?() == true }
 
@@ -176,6 +180,7 @@ final class Player {
         player.play()
         publish()
         Diagnostics.log("play \(track.key ?? track.id) from \(source)")
+        trackStarted?(track)
     }
 
     func pause() {
@@ -416,6 +421,9 @@ final class Player {
             break
         }
     }
+
+    /// Songs were added after the queue or taken away: the Lock Screen's Next button follows.
+    func queueChanged() { publish() }
 
     /// The song's animated artwork was turned on or off.
     func artworkChanged() {

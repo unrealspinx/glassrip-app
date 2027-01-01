@@ -239,6 +239,18 @@ struct ServerClient {
         return try JSONDecoder().decode(SearchAnswer.self, from: try await send(get))
     }
 
+    /// Songs like this one, to play after it. Older servers answer 404.
+    func radio(after track: Track) async throws -> [SearchResult] {
+        var items = [URLQueryItem(name: "title", value: track.title)]
+        if let key = track.key { items.append(URLQueryItem(name: "key", value: key)) }
+        for artist in track.info.artists ?? track.artist.map({ [$0] }) ?? [] { items.append(URLQueryItem(name: "artist", value: artist)) }
+        if let seconds = track.info.duration { items.append(URLQueryItem(name: "duration", value: String(seconds))) }
+        var get = request("radio", timeout: 30)
+        get.url = get.url?.appending(queryItems: items)
+        struct Answer: Decodable { var results: [SearchResult] }
+        return try JSONDecoder().decode(Answer.self, from: try await send(get)).results
+    }
+
     /// The artist and the album called `query`. Servers before 1.5.1 answer 404; before 1.6.4 they name no album.
     func searchHits(_ query: String) async throws -> SearchHits {
         var get = request("search/artist", timeout: 20)

@@ -266,7 +266,7 @@ struct SearchTab: View {
 
     private func play(_ result: SearchResult) {
         remember(text)
-        model.play(result, in: results)
+        model.play(result)  // similar songs follow, not the other results
     }
 
     @ViewBuilder

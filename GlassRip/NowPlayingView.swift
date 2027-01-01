@@ -367,7 +367,7 @@ struct NowPlayingView: View {
             if track.isSaved {
                 Button("Delete from Library", systemImage: "trash", role: .destructive) { confirmDelete = true }
             }
-            if let status = statusLine(track) { Section { Text(status) } }
+            if let status = statusLine { Section { Text(status) } }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.title3.weight(.semibold))
@@ -378,11 +378,10 @@ struct NowPlayingView: View {
         .accessibilityLabel("More")
     }
 
-    /// "Opus · 77 kbps · Streaming": one small line at the end of the More menu.
-    private func statusLine(_ track: Track) -> String? {
-        let streaming = !track.isSaved && !model.isDownloading(track.key) && model.savingItem(forKey: track.key) != nil
-        let parts = [player.formatText, streaming ? "Streaming" : nil].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// "Opus · 77 kbps": one small line at the end of the More menu. Hidden for Lossless songs.
+    private var statusLine: String? {
+        // Lossless songs show their format in the quality card, not here.
+        player.shownQuality?.badge == nil ? player.formatText : nil
     }
 
     // MARK: Controls
@@ -661,6 +660,7 @@ private struct ArtworkBackdrop: View {
 
 private struct QueuePanel: View {
     let model: AppModel
+    @AppStorage(AppModel.autoplayKey) private var autoplay = true
     private var player: Player { model.player }
 
     var body: some View {
@@ -686,8 +686,12 @@ private struct QueuePanel: View {
                     if !model.upNext.isEmpty {
                         header("Up Next")
                         ForEach(model.upNext) { result in
-                            upNextRow(result)
+                            resultRow(result) { model.play(result, in: model.upNext) }
                         }
+                    }
+                    autoplayHeader
+                    ForEach(model.autoplay) { result in
+                        resultRow(result) { model.playAutoplay(result) }
                     }
                 }
             }
@@ -746,8 +750,26 @@ private struct QueuePanel: View {
         .contentShape(Rectangle())
     }
 
-    private func upNextRow(_ result: SearchResult) -> some View {
-        Button { model.play(result, in: model.upNext) } label: {
+    private var autoplayHeader: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Autoplay").font(.headline)
+                Text(autoplay ? "Similar songs play next" : "Off").font(.subheadline).foregroundStyle(.ink.opacity(0.65))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Toggle("Autoplay", systemImage: "infinity", isOn: $autoplay)
+                .labelStyle(.iconOnly)
+                .toggleStyle(.button)
+                .frame(minWidth: 44, minHeight: 44)
+                .onChange(of: autoplay) { model.autoplayChanged() }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func resultRow(_ result: SearchResult, play: @escaping () -> Void) -> some View {
+        Button(action: play) {
             HStack(spacing: 12) {
                 RemoteArtwork(path: result.artwork, client: model.client, size: 44, cornerRadius: 6)
                 VStack(alignment: .leading, spacing: 1) {
