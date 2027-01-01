@@ -73,6 +73,12 @@ playlist_shots() {
   grep -h "playlist: " "$LOG" || echo "playlist: nothing logged"
   echo "files: $(ls "$DATA/Documents" | grep -c 'm4a$') songs"
 }
+if [ "${ONLY:-}" = footer ]; then
+  python3 ci/fixtures.py playlists "$DATA/Library/Application Support/Playlists"
+  launch -previewPlaylist "Paper Mornings"; sleep 24
+  shot 21c-playlist-end -previewPlaylist "Paper Mornings" -previewScrollEnd YES
+  exit 0
+fi
 if [ "${ONLY:-}" = playlists ]; then playlist_shots; ls "$OUT"; exit 0; fi
 # A streamed song at 0.8x keeps its cover and synced lyrics, also after iOS has cleared their files.
 rm -f "$LOG"

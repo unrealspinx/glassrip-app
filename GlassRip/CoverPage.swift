@@ -13,6 +13,9 @@ struct CoverPage<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var pageID = UUID()
     @State private var isShown = false
+    #if DEBUG
+    @State private var position = ScrollPosition(edge: .top)
+    #endif
 
     /// Black text on a white cover.
     private var scheme: ColorScheme { still?.isLight == true ? .light : .dark }
@@ -27,7 +30,12 @@ struct CoverPage<Content: View>: View {
                     .background(alignment: .top) { MeltingArt(still: still, video: motion, fall: 0.95, drop: MeltingArt.statusBar) }
             }
             #if DEBUG
-            .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
+            .scrollPosition($position)
+            .task {  // as a finger would: to the end, once everything is laid out
+                guard UserDefaults.standard.bool(forKey: "previewScrollEnd") else { return }
+                try? await Task.sleep(for: .seconds(2.5))
+                withAnimation { position.scrollTo(edge: .bottom) }
+            }
             // As a page pulled down looks: what lies above the cover.
             .contentMargins(.top, UserDefaults.standard.bool(forKey: "previewPulled") ? 220 : 0, for: .scrollContent)
             #endif
