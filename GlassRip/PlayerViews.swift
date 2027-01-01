@@ -270,7 +270,7 @@ struct LosslessBadge: View {
 enum LosslessIcon {
     static let menu = drawn(LosslessMark(), CGSize(width: 25, height: 15))
     /// Dolby's symbol, or the system's for spatial sound in a build without the outline.
-    static let atmos = AtmosMarkView.symbol.map { drawn(AtmosShape(outline: $0.path, size: $0.size), CGSize(width: 18, height: 12.8)) }
+    static let atmos = AtmosMarkView.symbol.map { drawn(AtmosShape(outline: $0.path, size: $0.size), CGSize(width: 21, height: 14.9)) }
         ?? Image(systemName: "person.spatialaudio.fill")
 
     private static func drawn(_ mark: some Shape, _ size: CGSize) -> Image {
