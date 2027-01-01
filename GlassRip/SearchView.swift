@@ -30,6 +30,8 @@ struct SearchTab: View {
     /// The playlist a pasted link names, and whether the link names a song in it too.
     private var playlist: String? { isLink ? TrackID.playlistID(in: TrackID.normalizedLink(text)) : nil }
     private var isOnlyPlaylist: Bool { playlist != nil && TrackID.key(for: TrackID.normalizedLink(text)) == nil }
+    /// A Spotify playlist is brought over, not played.
+    private var isImport: Bool { isLink && TrackID.isSpotifyPlaylist(TrackID.normalizedLink(text)) }
     /// What the results belong to: the text and where it was looked for.
     private var request: String { source.rawValue + "\n" + text }
     private var recentList: [String] { recent.components(separatedBy: "\n").filter { !$0.isEmpty } }
@@ -37,7 +39,7 @@ struct SearchTab: View {
     /// The song most likely to be tapped next: a pasted link, or the first result not saved yet.
     private var lookAheadLink: String? {
         if isLink {
-            guard !isOnlyPlaylist else { return nil }
+            guard !isOnlyPlaylist, !isImport else { return nil }
             let link = TrackID.normalizedLink(text)
             return model.track(forKey: model.key(forLink: link)) == nil ? link : nil
         }
@@ -64,7 +66,9 @@ struct SearchTab: View {
                         }
                     }
                 }
-                if isLink {
+                if isImport {
+                    importSection
+                } else if isLink {
                     if let playlist { playlistSection(playlist) }
                     if !isOnlyPlaylist { linkSection }
                 } else if text.isEmpty {
@@ -127,6 +131,33 @@ struct SearchTab: View {
             .disabled(!hasServer)
         } footer: {
             if isOnlyPlaylist { Text("A private playlist can't be opened. Set it to Unlisted or Public in YouTube Music first.") }
+        }
+    }
+
+    private var importSection: some View {
+        Section {
+            Button { model.playlists.importing = .link(TrackID.normalizedLink(text)) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.title)
+                        .foregroundStyle(.tint)
+                        .frame(width: 40)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Import Playlist")
+                            .font(.body.weight(.semibold))
+                        Text("Its name, cover and songs, from Spotify")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasServer)
+        } footer: {
+            Text("The playlist has to be public on Spotify while it is read.")
         }
     }
 
@@ -274,6 +305,7 @@ struct SearchTab: View {
         Button("Play", systemImage: "play") { play(result) }
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.result(result), next: true) }
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.result(result), next: false) }
+        AddToPlaylistMenu(model: model, songs: [PlaylistSong(result)])
         GoToButtons(album: MusicPage.albumPage(of: result), artists: MusicPage.artistPages(of: result)) { openPage($0) }
         Button("Copy Link", systemImage: "link") { UIPasteboard.general.string = result.url }
         if model.savedTrack(for: result)?.isSaved != true, TrackID.key(for: result.url) == result.key {
@@ -390,6 +422,8 @@ struct SearchTab: View {
     private func submit() {
         if isOnlyPlaylist, let playlist {
             path.append(.playlist(id: playlist))
+        } else if isImport {
+            model.playlists.importing = .link(TrackID.normalizedLink(text))
         } else if isLink {
             model.playLink(text)
         } else if !text.isEmpty {

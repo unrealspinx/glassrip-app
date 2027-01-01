@@ -2,7 +2,7 @@
 
 Usage: python3 ci/fixtures.py path/to/Documents
 """
-import json, math, struct, subprocess, sys, tempfile, time, wave, zlib
+import json, math, struct, subprocess, sys, tempfile, time, uuid, wave, zlib
 from pathlib import Path
 
 SIZE = 600
@@ -49,7 +49,41 @@ def photo(x, y):
     return tuple(max(0, min(255, int(c + grain + wave))) for c in (red, green, blue))
 
 
-COVERS = {"stripes": stripes, "white": white, "dark": dark, "photo": photo}
+def poster(ground, shape, low):
+    """A flat drawn cover: a disc over two bands of colour."""
+    def color(x, y):
+        if (x - .5) ** 2 + (y - .45) ** 2 < .06:
+            return shape
+        return low if y > .62 + .05 * math.sin(x * 7) else ground
+    return color
+
+
+COVERS = {"stripes": stripes, "white": white, "dark": dark, "photo": photo,
+          "p0": poster((32, 54, 92), (236, 120, 84), (18, 30, 58)), "p1": poster((206, 88, 70), (250, 224, 170), (132, 42, 48)),
+          "p2": poster((38, 104, 96), (238, 190, 90), (16, 58, 60)), "p3": poster((118, 84, 150), (244, 176, 190), (62, 40, 98)),
+          "p4": poster((222, 168, 72), (70, 48, 60), (164, 92, 44)), "p5": poster((84, 130, 176), (244, 240, 226), (40, 70, 116))}
+
+PLAYLISTS = {  # name: songs as (artist, title, album), none of them real
+    "Paper Mornings": [("Paper Cranes", "First Light on the Kettle", "Small Rooms"), ("Tin Harbor", "Ferry Song", "Low Water"),
+                       ("Mira Vale", "Half a Map", "Half a Map"), ("The Sample Band", "Copper Sky", "Weather Permitting"),
+                       ("Paper Cranes", "Window Seat", "Small Rooms"), ("Night Bus Choir", "Terminal Nine", "Timetables"),
+                       ("Mira Vale", "Salt and Static", "Half a Map"), ("Tin Harbor", "Not in the Catalogue", "Low Water"),
+                       ("Odd Lanterns", "Slow Applause", "Odd Lanterns"), ("The Sample Band", "Every Other Tuesday", "Weather Permitting"),
+                       ("Night Bus Choir", "Window Down", "Timetables"), ("Odd Lanterns", "Good Evening, Moth", "Odd Lanterns")],
+    "Late Train Home": [("Night Bus Choir", "Terminal Nine", "Timetables"), ("Odd Lanterns", "Slow Applause", "Odd Lanterns"),
+                        ("Mira Vale", "Salt and Static", "Half a Map")]}
+
+
+def playlists(folder):
+    """Playlists as the app keeps them, just imported: it still has to find, draw and download everything."""
+    folder.mkdir(parents=True, exist_ok=True)
+    now = time.time() - 978307200  # Swift counts from 2001
+    for number, (name, songs) in enumerate(PLAYLISTS.items()):
+        made = {"id": str(uuid.uuid4()).upper(), "name": name, "created": now - number * 60, "songs": [
+            {"id": str(uuid.uuid4()).upper(), "listed": {"title": t, "artists": [a]}, "added": now - number * 60} for a, t, _ in songs]}
+        if number:
+            made.update(owner="Sample Listener", coverPath="art/photo", link="https://open.spotify.com/playlist/0000000000000000000000")
+        (folder / f"{made['id']}.json").write_text(json.dumps(made), encoding="utf-8")
 
 
 def logo(path):
@@ -127,4 +161,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    playlists(Path(sys.argv[2])) if sys.argv[1] == "playlists" else main()

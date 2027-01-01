@@ -83,7 +83,7 @@ struct JobStatus: Decodable {
 }
 
 /// One playable search result from GET /search.
-struct SearchResult: Decodable, Identifiable, Hashable {
+struct SearchResult: Codable, Identifiable, Hashable {
     var key: String
     var url: String
     var title: String?
@@ -93,6 +93,8 @@ struct SearchResult: Decodable, Identifiable, Hashable {
     var explicit: Bool?
     var source: String?
     var artwork: String?
+    /// The same picture, large. Only for songs found for a playlist.
+    var cover: String?
     /// YouTube Music's IDs for the album and for each artist, for their pages.
     var albumId: String?
     var artistRefs: [PageArtist]?
@@ -111,6 +113,22 @@ struct SearchResult: Decodable, Identifiable, Hashable {
         default: "YouTube Music"
         }
     }
+}
+
+/// A playlist from elsewhere, as the computer read it.
+struct ListedPlaylist: Decodable {
+    var title: String
+    var owner: String?
+    var artwork: String?
+    var total: Int?
+    var share: String?
+    var songs: [ListedSong]
+}
+
+/// A listed song on YouTube Music. Nil and not `retry`: YouTube Music doesn't have it.
+struct SongMatch: Decodable {
+    var song: SearchResult?
+    var retry: Bool?
 }
 
 /// Where a text search looks. Auto asks JioSaavn first, then YouTube Music.
@@ -241,14 +259,54 @@ struct ServerClient {
 
     /// Songs like this one, to play after it. Older servers answer 404.
     func radio(after track: Track) async throws -> [SearchResult] {
-        var items = [URLQueryItem(name: "title", value: track.title)]
-        if let key = track.key { items.append(URLQueryItem(name: "key", value: key)) }
-        for artist in track.info.artists ?? track.artist.map({ [$0] }) ?? [] { items.append(URLQueryItem(name: "artist", value: artist)) }
-        if let seconds = track.info.duration { items.append(URLQueryItem(name: "duration", value: String(seconds))) }
+        try await radio(track.title, track.info.artists ?? track.artist.map({ [$0] }) ?? [], track.info.duration, key: track.key)
+    }
+
+    func radio(like song: SearchResult) async throws -> [SearchResult] {
+        try await radio(song.displayTitle, song.artists ?? [], song.duration, key: TrackID.isValid(song.key) ? song.key : nil)
+    }
+
+    private func radio(_ title: String, _ artists: [String], _ duration: Double?, key: String?) async throws -> [SearchResult] {
+        var items = [URLQueryItem(name: "title", value: title)]
+        if let key { items.append(URLQueryItem(name: "key", value: key)) }
+        for artist in artists { items.append(URLQueryItem(name: "artist", value: artist)) }
+        if let duration { items.append(URLQueryItem(name: "duration", value: String(duration))) }
         var get = request("radio", timeout: 30)
         get.url = get.url?.appending(queryItems: items)
         struct Answer: Decodable { var results: [SearchResult] }
         return try JSONDecoder().decode(Answer.self, from: try await send(get)).results
+    }
+
+    /// GET /import: a public Spotify playlist's name, cover and songs.
+    func spotifyPlaylist(_ link: String) async throws -> ListedPlaylist {
+        var get = request("import", timeout: 100)
+        get.url = get.url?.appending(queryItems: [URLQueryItem(name: "link", value: link)])
+        return try JSONDecoder().decode(ListedPlaylist.self, from: try await send(get))
+    }
+
+    /// POST /match: each song's place on YouTube Music, in the same order.
+    func match(_ songs: [ListedSong]) async throws -> [SongMatch] {
+        struct Question: Encodable { var songs: [ListedSong] }
+        struct Answer: Decodable { var results: [SongMatch] }
+        var post = request("match", timeout: 60)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        post.httpBody = try JSONEncoder().encode(Question(songs: songs))
+        return try JSONDecoder().decode(Answer.self, from: try await send(post)).results
+    }
+
+    /// A prepared song's whole file, in a temporary place. Throws unless every byte arrived.
+    func download(_ key: String, size: Int64) async throws -> URL {
+        let (file, response) = try await URLSession.shared.download(for: request("stream/\(key)", timeout: 120))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let arrived = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) }
+        guard status == 200, arrived == size else {
+            let answer = status == 200 ? nil : try? Data(contentsOf: file)
+            try? FileManager.default.removeItem(at: file)
+            if let answer { throw Self.serverError(status: status, data: answer) }
+            throw ServerError(message: "The song didn't arrive completely.", detail: "\(arrived ?? 0) of \(size) bytes", code: "incomplete")
+        }
+        return file
     }
 
     /// The artist and the album called `query`. Servers before 1.5.1 answer 404; before 1.6.4 they name no album.
@@ -297,14 +355,18 @@ struct ServerClient {
     /// Asks the computer to prepare a link. Returns at once with its stage; ready when already cached.
     /// `prefetch` marks the next song in the queue, which the computer prepares without delaying a tap.
     /// `patient` is for a copy asked for by name, which the computer then waits longer for.
-    func resolve(_ link: String, prefetch: Bool = false, patient: Bool = false) async throws -> PreparedTrack {
+    /// `wanted` is the copy a playlist downloads, whatever was chosen for playing; an ordinary one is always Opus.
+    func resolve(_ link: String, prefetch: Bool = false, patient: Bool = false, as wanted: LosslessPolicy.Copy? = nil) async throws -> PreparedTrack {
         var post = request("resolve", timeout: 20)
         post.httpMethod = "POST"
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
-        if await OpusSupport.playable { body["audio"] = StreamFormat.chosen.rawValue }  // AAC when the iPhone can't play Opus
-        let copy = LosslessPolicy.copy(for: TrackID.key(for: link))
+        if await OpusSupport.playable {  // AAC when the iPhone can't play Opus
+            let chosen = StreamFormat.chosen
+            body["audio"] = (wanted != nil && chosen == .aac ? .opus : chosen).rawValue
+        }
+        let copy = wanted ?? LosslessPolicy.copy(for: TrackID.key(for: link))
         if copy == .atmos || (copy == nil && AudioQuality.wantsAtmos) { body["atmos"] = true }
         if copy == .lossless || copy == .atmos, LosslessPolicy.allowedNow {
             // The music folder's file, if one matches, or a source's. For Dolby Atmos too: sources are only asked with it.

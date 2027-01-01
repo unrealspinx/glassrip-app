@@ -61,6 +61,8 @@ struct SavingItem: Identifiable {
 final class AppModel {
     let player: Player
     let route = ServerRoute()
+    let playlists = PlaylistStore()
+    let recents = Recents()
     private(set) var tracks: [Track] = []
     /// Links the computer was already asked to prepare ahead of a tap.
     private var askedToPrepare: Set<String> = []
@@ -95,6 +97,7 @@ final class AppModel {
     private(set) var queued: [QueuedSong] = []
     /// Saved songs by their title without brackets, so matching a song to its saved copy needs no scan.
     @ObservationIgnored private var titleIndex: [String: [Track]] = [:]
+    @ObservationIgnored private var keyIndex: [String: Track] = [:]
     /// Download All: one song at a time, in the order of the page.
     private(set) var bulk: BulkSave?
     @ObservationIgnored private var bulkTask: Task<Void, Never>?
@@ -132,6 +135,8 @@ final class AppModel {
         player = Player()
         Diagnostics.log("app model made")  // once for each launch
         Library.clearIncomplete()  // leftovers of transfers cut short by quitting the app
+        playlists.model = self
+        player.heard = { track, listened, duration, started in LastFM.shared.heard(track, listened: listened, of: duration, since: started) }
         player.streamProvider = { [weak self] track in
             guard let self, let key = track.key else { return nil }
             return self.downloads[key] ?? self.streamed[key]?.download
@@ -171,12 +176,13 @@ final class AppModel {
     func reload() {
         tracks = Library.load()
         titleIndex = Dictionary(grouping: tracks) { Names.baseTitle($0.title) }
+        keyIndex = Dictionary(tracks.compactMap { track in track.key.map { ($0, track) } }) { first, _ in first }
         player.sync(with: tracks + saving.map(\.track) + streamed.values.map(\.item.track))
     }
 
     func track(forKey key: String?) -> Track? {
         guard let key else { return nil }
-        return tracks.first { $0.key == key }
+        return keyIndex[key]
     }
 
     /// The key of a pasted link. A JioSaavn link is recognized once its song is saved.
@@ -381,6 +387,9 @@ final class AppModel {
         heard.insert(Self.songName(track.title, track.info.artists?.first ?? track.artist))
         autoplayLink = nil
         autoplaySkips = 0
+        recents.note(track, in: self)
+        LastFM.shared.started(track)
+        playlists.resume()
         findSimilar(to: track)
         if track.isSaved { prefetchNext() }  // a streamed song does this once it has begun
     }
@@ -566,7 +575,7 @@ final class AppModel {
 
     /// The next stage of a preparation. Waits on the computer for a change; an older server that
     /// answers at once is asked again after a second.
-    private func nextStatus(after state: PreparedTrack, client: ServerClient) async throws -> PreparedTrack {
+    func nextStatus(after state: PreparedTrack, client: ServerClient) async throws -> PreparedTrack {
         let asked = Date()
         let next = try await client.status(state.key, wait: 10)
         if next.stage == state.stage, Date().timeIntervalSince(asked) < 0.5 {
@@ -971,6 +980,7 @@ final class AppModel {
         if Favorites.contains(track, in: favorites) {
             defaults.set(Favorites.toggled(track, in: favorites), forKey: Favorites.key)
         }
+        playlists.songDeleted(track)
         Library.delete(track)
         reload()
     }
@@ -1166,7 +1176,7 @@ final class AppModel {
     /// Saves the album's animated artwork beside a track once the computer has found it. Never fails.
     /// Saves the animated artwork, if any. Only once the server has given a definite answer is the song
     /// marked as checked, so a dropped connection doesn't make Update Songs Missing Details skip it for a week.
-    private func saveMotion(from path: String, for audio: URL, client: ServerClient) async {
+    func saveMotion(from path: String, for audio: URL, client: ServerClient) async {
         let answer = await client.motion(path)
         if let clip = answer.clip { try? Library.saveMotion(clip, for: audio) }
         if answer.definite { try? Library.markDetailsChecked(audio) }

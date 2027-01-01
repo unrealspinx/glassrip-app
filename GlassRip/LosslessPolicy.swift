@@ -74,6 +74,12 @@ enum LosslessPolicy {
         _ = monitor
     }
 
+    /// Why a playlist's switch to Lossless waits, when it does.
+    static var waiting: String? {
+        if mode == .off { return "Lossless is off in Settings. Turn it on there to go on." }
+        return allowedNow ? nil : "Waiting for a network that Settings allows for Lossless."
+    }
+
     static var mode: Mode {
         Mode(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .wifi
     }

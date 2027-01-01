@@ -12,6 +12,10 @@ enum MusicPage: Hashable {
     case playlist(id: String)
     /// Every album or single of an artist.
     case albums(title: String, artist: String, list: [AlbumSummary])
+    /// A playlist on this iPhone.
+    case saved(Playlist.ID)
+    /// A list in the Library.
+    case shelf(LibraryShelf)
 
     var name: String {
         switch self {
@@ -19,6 +23,8 @@ enum MusicPage: Hashable {
         case .album(let title, _, _, _, _): title
         case .playlist: "Playlist"
         case .albums(let title, _, _): title
+        case .saved: "Playlist"
+        case .shelf(let shelf): shelf.rawValue
         }
     }
 
@@ -49,7 +55,7 @@ enum MusicPage: Hashable {
     }
 }
 
-struct PageArtist: Decodable, Hashable {
+struct PageArtist: Codable, Hashable {
     var name: String
     var id: String?
 }
@@ -232,6 +238,8 @@ func playSongs(_ songs: [PageSong], from song: PageSong, model: AppModel) {
     }
     if let track = song.saved {
         model.play(track, in: songs.compactMap(\.saved))
+    } else if let result = song.result {
+        model.play(result, in: results)
     }
 }
 
@@ -534,7 +542,7 @@ struct PageActions: View {
 }
 
 /// A song on an album or artist page: its number or artwork, title, artists and length, and a menu.
-struct PageSongRow: View {
+struct PageSongRow<More: View>: View {
     let song: PageSong
     let showArtwork: Bool
     let client: ServerClient?
@@ -543,11 +551,17 @@ struct PageSongRow: View {
     var allowAlbumLink = true
     /// On an album: the album's artists, left out under each title, and no lengths, as in Apple Music.
     var albumArtists: [String]? = nil
+    /// A playlist's song is being found or downloaded right now.
+    var isWorking = false
+    /// What tapping a song does that can't be played: a playlist lets the user look for it.
+    var find: (() -> Void)?
     let tap: () -> Void
     let playNext: () -> Void
     let addToQueue: () -> Void
     /// Plays the song in its lossless or Dolby Atmos copy. Nil without a computer to ask.
     var playCopy: ((LosslessPolicy.Copy) -> Void)?
+    /// More for the song's menu.
+    @ViewBuilder var more: () -> More
     @Environment(\.openPage) private var openPage
 
     private var playable: Bool { song.queued != nil }
@@ -567,7 +581,7 @@ struct PageSongRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Button(action: tap) {
+            Button { playable ? tap() : find?() } label: {
                 HStack(spacing: 12) {
                     leading
                     VStack(alignment: .leading, spacing: 2) {
@@ -591,7 +605,9 @@ struct PageSongRow: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    if song.saved?.isSaved == true {  // not for a song that is only streaming
+                    if isWorking {
+                        ProgressView().controlSize(.small).tint(.ink).accessibilityLabel("Downloading")
+                    } else if song.saved?.isSaved == true {  // not for a song that is only streaming
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -606,11 +622,11 @@ struct PageSongRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!playable)
-            .accessibilityHint(!playable ? "Not available to play" : isCurrent ? (isPlaying ? "Pauses" : "Resumes") : "Plays this song")
+            .disabled(!playable && find == nil)
+            .accessibilityHint(!playable ? (find == nil ? "Not available to play" : "Not found. Searches for it") : isCurrent ? (isPlaying ? "Pauses" : "Resumes") : "Plays this song")
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
 
-            if playable { menu }
+            if playable || find != nil { menu }
         }
         .opacity(playable ? 1 : 0.4)
         .padding(.horizontal)
@@ -619,8 +635,11 @@ struct PageSongRow: View {
 
     private var menu: some View {
         Menu {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward", action: playNext)
-            Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward", action: addToQueue)
+            if playable {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward", action: playNext)
+                Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward", action: addToQueue)
+            }
+            more()
             GoToButtons(album: albumPage, artists: artistPages) { openPage($0) }
             if let saved = song.saved {
                 ShareLink(item: saved.audioURL)
@@ -669,20 +688,25 @@ struct PageSongRow: View {
     }
 }
 
-/// An album, EP or single in a horizontal list.
+/// A cover with a title and a line under it: 160 points wide in a row that scrolls, or as wide as its column in a grid.
 struct AlbumTile: View {
     let title: String
     let subtitle: String?
     let path: String?
     let localArtwork: URL?
     let client: ServerClient?
+    var size: CGFloat? = 160
+    /// Shows the picture on this iPhone although there is one on the computer too.
+    var prefersLocal = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if path == nil, localArtwork != nil {
-                ArtworkView(url: localArtwork, size: 160, cornerRadius: 10)
+            if let size {
+                cover(size)
             } else {
-                RemoteArtwork(path: path, client: client, size: 160, cornerRadius: 10)
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay { GeometryReader { cover($0.size.width) } }
             }
             Text(title)
                 .font(.subheadline)
@@ -694,8 +718,18 @@ struct AlbumTile: View {
                     .rowLineLimit(1)
             }
         }
-        .frame(width: 160, alignment: .leading)
+        .frame(width: size, alignment: .leading)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func cover(_ side: CGFloat) -> some View {
+        if localArtwork != nil, path == nil || prefersLocal {
+            ArtworkView(url: localArtwork, size: side, cornerRadius: 10)
+        } else {
+            RemoteArtwork(path: path, client: client, size: side, cornerRadius: 10)
+        }
     }
 }
 
@@ -753,6 +787,10 @@ struct MusicPageView: View {
             AlbumView(model: model, title: "Playlist", artist: nil, id: id, song: nil, duration: nil, isPlaylistLink: true)
         case .albums(let title, let artist, let list):
             AlbumListView(model: model, title: title, artist: artist, list: list)
+        case .saved(let id):
+            PlaylistView(model: model, id: id)
+        case .shelf(let shelf):
+            LibraryShelfView(model: model, shelf: shelf)
         }
     }
 }

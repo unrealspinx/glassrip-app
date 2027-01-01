@@ -32,7 +32,7 @@ extension AppModel {
 }
 
 /// A message from the app over a page, such as "Added to the queue".
-private struct PageToast: View {
+struct PageToast: View {
     let model: AppModel
 
     var body: some View {
@@ -49,10 +49,6 @@ private struct PageToast: View {
                 }
         }
     }
-}
-
-private func plural(_ count: Int, _ word: String) -> String {
-    "\(count) \(word)\(count == 1 ? "" : "s")"
 }
 
 // MARK: - Artist
@@ -222,6 +218,8 @@ struct ArtistView: View {
                         if let queued = song.queued { model.enqueue(queued, next: false) }
                     } playCopy: { copy in
                         playSongs(songs, from: song, as: copy, model: model)
+                    } more: {
+                        if let new = PlaylistSong(song) { AddToPlaylistMenu(model: model, songs: [new]) }
                     }
                 }
             }
@@ -322,8 +320,6 @@ struct AlbumView: View {
     var isPlaylistLink = false
 
     @Environment(\.openPage) private var openPage
-    @State private var pageID = UUID()
-    @State private var isShown = false
     @State private var page: AlbumPage?
     @State private var problem: Notice?
     @State private var loading = true
@@ -331,7 +327,6 @@ struct AlbumView: View {
     @State private var sort = AlbumSort.standard
     @State private var search = ""
     @State private var searching = false
-    @FocusState private var searchFocused: Bool
     @State private var aboutOpen = false
     /// The album's animated cover from Apple Music, once it is on the phone.
     @State private var motion: URL?
@@ -380,45 +375,15 @@ struct AlbumView: View {
     var body: some View {
         let all = songs
         let shown = arranged(all)
-        ZStack(alignment: .top) {
-            MeltingEnd(still: still).ignoresSafeArea()  // the cover's colours go on to the end of the page
-            ScrollView {
-                VStack(spacing: 14) {
-                    header(shown)
-                    if let problem, page == nil { PageNotice(message: problem.message) }
-                    bulkStatus
-                    list(shown)
-                    footer(all)
-                }
-                .padding(.bottom, 30)
-                .foregroundStyle(.ink)
-                .background(alignment: .top) { MeltingArt(still: still, video: motion, fall: 0.95, drop: MeltingArt.statusBar) }
-            }
-            #if DEBUG
-            .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
-            // As a page pulled down looks: what lies above the cover.
-            .contentMargins(.top, UserDefaults.standard.bool(forKey: "previewPulled") ? 220 : 0, for: .scrollContent)
-            #endif
-            .ignoresSafeArea(edges: .top)  // the cover starts at the very top, behind the status bar
-            .scrollEdgeEffectHidden(true, for: .top)  // and nothing blurs it while scrolling
+        CoverPage(model: model, still: still, motion: motion, prompt: isPlaylist ? "Search this playlist" : "Search this album",
+                  search: $search, searching: $searching) {
+            header(shown)
+            if let problem, page == nil { PageNotice(message: problem.message) }
+            bulkStatus
+            list(shown)
+            footer(all)
         }
-        .safeAreaInset(edge: .top) { if searching { searchField } }
-        .environment(\.colorScheme, scheme)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbarColorScheme(scheme, for: .navigationBar)
-        .onAppear {
-            isShown = true
-            markLight()
-        }
-        .onDisappear {
-            isShown = false
-            markLight()
-        }
-        .onChange(of: scheme) { markLight() }
         .toolbar { toolbarItems(shown) }
-        .safeAreaInset(edge: .bottom) { PageToast(model: model) }
         .task { await load() }
         .task(id: page?.artwork) {
             guard let image = await PageImages.load(page?.artwork, client: model.client) else { return }
@@ -434,13 +399,6 @@ struct AlbumView: View {
 
     /// The cover from edge to edge, 1:1, or the animated one, 3:4, flows down behind the songs.
     private var still: MeltingStill? { motion == nil ? art : (motionStill ?? art) }
-
-    private func markLight() {
-        if isShown && scheme == .light { model.lightPages.insert(pageID) } else { model.lightPages.remove(pageID) }
-    }
-
-    /// Black text on a white cover.
-    private var scheme: ColorScheme { still?.isLight == true ? .light : .dark }
 
     /// As in Apple Music: the cover fills the top, then the title and artist centered over its fade, Play and
     /// Shuffle, and the description.
@@ -549,37 +507,6 @@ struct AlbumView: View {
         if let first = list.first { playSongs(list, from: first, model: model) }
     }
 
-    /// Shown after the toolbar's search button is tapped; Cancel hides it and clears the text.
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField(isPlaylist ? "Search this playlist" : "Search this album", text: $search)
-                    .focused($searchFocused)
-                    .submitLabel(.search)
-                    .autocorrectionDisabled()
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear")
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
-            .glassEffect(.regular, in: .capsule)
-            Button("Cancel") {
-                search = ""
-                searchFocused = false
-                withAnimation(.smooth) { searching = false }
-            }
-            .foregroundStyle(.ink)
-            .frame(minHeight: 44)
-        }
-        .padding(.horizontal)
-        .padding(.bottom, 6)
-        .onAppear { searchFocused = true }
-    }
-
     private func list(_ shown: [PageSong]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(shown) { song in
@@ -593,6 +520,8 @@ struct AlbumView: View {
                     if let queued = song.queued { model.enqueue(queued, next: false) }
                 } playCopy: { copy in
                     playSongs(shown, from: song, as: copy, model: model)
+                } more: {
+                    if let new = PlaylistSong(song) { AddToPlaylistMenu(model: model, songs: [new]) }
                 }
                 Divider().overlay(.ink.opacity(0.25)).padding(.leading, 56)
             }
@@ -614,7 +543,7 @@ struct AlbumView: View {
         } else if !all.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 if let date = released { Text(date) }
-                Text(summary(all))
+                Text(songsAndLength(all.count, page?.duration ?? all.compactMap(\.duration).reduce(0, +)))
                 // Apple's mark for the master, only once a lossless copy of one of these songs was actually had.
                 if page?.digitalMaster == true, all.contains(where: { $0.saved?.info.audioQuality?.losslessBadge != nil }) {
                     Text("Apple Digital Master")
@@ -632,18 +561,6 @@ struct AlbumView: View {
     private var released: String? {
         guard let text = page?.released, let date = try? Date(text, strategy: .iso8601.year().month().day()) else { return nil }
         return date.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: .gmt))
-    }
-
-    private func summary(_ all: [PageSong]) -> String {
-        var parts = [plural(all.count, "song")]
-        let length = page?.duration ?? all.compactMap(\.duration).reduce(0, +)
-        let minutes = Int((length / 60).rounded())
-        if minutes >= 60 {
-            parts.append(plural(minutes / 60, "hour") + (minutes % 60 > 0 ? " " + plural(minutes % 60, "minute") : ""))
-        } else if minutes > 0 {
-            parts.append(plural(minutes, "minute"))
-        }
-        return parts.joined(separator: ", ")
     }
 
     @ViewBuilder
@@ -702,6 +619,9 @@ struct AlbumView: View {
                 }
             }
             Menu("More", systemImage: "ellipsis") {
+                if isPlaylist, let page, let tracks = page.tracks, !tracks.isEmpty {
+                    Button("Add to Library", systemImage: "plus") { keep(page, tracks) }
+                }
                 Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { queueAll(shown, next: true) }
                 Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { queueAll(shown, next: false) }
                 if let share = page?.share, let url = URL(string: share) {
@@ -709,6 +629,13 @@ struct AlbumView: View {
                 }
             }
         }
+    }
+
+    /// A playlist from YouTube Music becomes one on this iPhone, and its songs are downloaded.
+    private func keep(_ page: AlbumPage, _ tracks: [SearchResult]) {
+        let new = model.playlists.create(page.title ?? title, songs: tracks.map { PlaylistSong($0) }, owner: artists.first?.name,
+                                         link: page.share, coverPath: page.artwork)
+        openPage(.saved(new))
     }
 
     private func queueAll(_ shown: [PageSong], next: Bool) {

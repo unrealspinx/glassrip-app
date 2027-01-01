@@ -71,6 +71,7 @@ struct NowPlayingView: View {
                     Text("This removes the audio file and its saved artwork, metadata and lyrics from this iPhone.")
                 }
                 .modifier(CopyAlert(model: model))
+                .modifier(NewPlaylistAlert(model: model))
                 .alert("Couldn't Update Details", isPresented: Binding(get: { updateError != nil },
                                                                        set: { if !$0 { updateError = nil } })) {
                     Button("OK", role: .cancel) {}
@@ -331,6 +332,7 @@ struct NowPlayingView: View {
                 } else if model.canDownload(track) {
                     Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
                 }
+                AddToPlaylistMenu(model: model, songs: [PlaylistSong(track)])
                 GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
                 if model.canChooseCopy(track) {
                     copyToggle(.lossless, "Lossless", LosslessIcon.menu, track)

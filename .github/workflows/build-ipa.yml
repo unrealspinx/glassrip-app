@@ -54,6 +54,13 @@ jobs:
           xcrun swiftc GlassRip/AudioQuality.swift Tests/AudioQualityTests/main.swift -o "$BUILD_DIR/quality-tests"
           "$BUILD_DIR/quality-tests" Tests/AudioQualityTests/cases.json
 
+      - name: Test the song list reader and Last.fm requests
+        run: |
+          for t in SongList Scrobble; do
+            xcrun swiftc "GlassRip/$t.swift" "Tests/${t}Tests/main.swift" -o "$BUILD_DIR/$t-tests"
+            "$BUILD_DIR/$t-tests"
+          done
+
       - name: Install XcodeGen
         run: command -v xcodegen || brew install xcodegen
 

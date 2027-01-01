@@ -43,6 +43,15 @@ enum TrackID {
         return id
     }
 
+    /// Whether this is a link to a Spotify playlist. The computer checks it again.
+    static func isSpotifyPlaylist(_ link: String?) -> Bool {
+        guard let link, let parts = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              parts.host?.lowercased() == "open.spotify.com" else { return false }
+        var segments = parts.path.components(separatedBy: "/").filter { !$0.isEmpty }
+        if segments.first?.hasPrefix("intl-") == true { segments.removeFirst() }
+        return segments.count == 2 && segments[0] == "playlist" && isID(segments[1], length: 22, extra: [])
+    }
+
     /// A key as the server makes it; anything else is refused before it reaches a URL or a file name.
     static func isValid(_ key: String) -> Bool {
         if key.hasPrefix("yt-") { return isID(String(key.dropFirst(3)), length: 11, extra: ["-", "_"]) }

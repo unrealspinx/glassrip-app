@@ -40,6 +40,34 @@ if [ "${ONLY:-}" = settings ]; then
   shot 13c-sources-large-text -previewSources YES
   exit 0
 fi
+# Playlists from the invented lists: the app finds the songs, draws the cover, downloads everything in Opus, then
+# switches one playlist to Lossless. Then the new Home and Library around them.
+playlist_shots() {
+  shot 20-import -previewImport choose
+  shot 20b-import-found -previewImport "https://open.spotify.com/playlist/0000000000000000000000"
+  python3 ci/fixtures.py playlists "$DATA/Library/Application Support/Playlists"
+  rm -f "$LOG"
+  launch -previewPlaylist "Paper Mornings"; sleep 7; snap 21-playlist-downloading; sleep 24; snap 21b-playlist
+  shot 21c-playlist-end -previewPlaylist "Paper Mornings" -previewScrollEnd YES
+  shot 21d-playlist-second -previewPlaylist "Late Train Home"
+  launch -previewPlaylist "Paper Mornings" -previewLossless YES; sleep 7; snap 22-switching; sleep 22; snap 22b-lossless
+  launch -previewPlayName "Mira Vale - Half a Map.m4a"; sleep 9; snap 23-home
+  shot 23b-library -previewTab library
+  for shelf in Playlists Artists Albums Songs Favorites; do shot "24-$shelf" -previewTab library -previewShelf "$shelf"; done
+  shot 25-lastfm -previewLastFM YES
+  xcrun simctl ui "$DEVICE" appearance light
+  shot 26-home-light
+  shot 26b-library-light -previewTab library
+  xcrun simctl ui "$DEVICE" appearance dark
+  xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
+  shot 27-playlist-large-text -previewPlaylist "Paper Mornings"
+  shot 27b-home-large-text
+  xcrun simctl ui "$DEVICE" content_size large
+  cp "$LOG" "$OUT/playlists.log" 2> /dev/null || true
+  grep -h "playlist: " "$LOG" || echo "playlist: nothing logged"
+  echo "files: $(ls "$DATA/Documents" | grep -c 'm4a$') songs"
+}
+if [ "${ONLY:-}" = playlists ]; then playlist_shots; ls "$OUT"; exit 0; fi
 # A streamed song at 0.8x keeps its cover and synced lyrics, also after iOS has cleared their files.
 rm -f "$LOG"
 launch -previewStream "https://music.youtube.com/watch?v=stub0000003" -previewPlayer lyrics -previewClock 0.8; sleep 20; snap 17b-stream-slowed
@@ -92,6 +120,7 @@ shot 13-settings -previewSettings YES
 shot 14-equalizer -previewEqualizer YES
 launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 6; snap 15b-restarted
 shot 16-library -previewTab library
+playlist_shots
 # Lyrics keep the song's time at any speed: the app logs the song's clock against the wall clock.
 rm -f "$LOG"
 launch -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewClock 0.8; sleep 14; snap 17-lyrics-slowed

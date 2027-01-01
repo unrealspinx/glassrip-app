@@ -38,6 +38,13 @@ final class Player {
     @ObservationIgnored var playQueued: (() -> Bool)?
     @ObservationIgnored var hasMoreAfterQueue: (() -> Bool)?
     @ObservationIgnored var playAfterQueue: (() -> Void)?
+    /// How much of the song was listened to, its length, and when it started. Called as it plays.
+    @ObservationIgnored var heard: ((Track, Double, Double, Date) -> Void)?
+    @ObservationIgnored private var listened: Double = 0
+    @ObservationIgnored private var lastTick: Double?
+    @ObservationIgnored private var started = Date.now
+    /// Another copy of the same song is being put in its place: it is still one listen.
+    @ObservationIgnored private var isSameSong = false
     /// A song became the one playing.
     @ObservationIgnored var trackStarted: ((Track) -> Void)?
 
@@ -107,7 +114,9 @@ final class Player {
         guard queue.contains(where: { $0.id == old.id }) else { return start(track, in: [track]) }
         queue.removeAll { $0.id == track.id && $0.id != old.id }
         if let at = queue.firstIndex(where: { $0.id == old.id }) { queue[at] = track }
+        isSameSong = old.key != nil && old.key == track.key && current?.id == old.id
         play(track)
+        isSameSong = false
     }
 
     /// Puts another copy of the song playing in its place, at the same moment, still paused if it was.
@@ -172,6 +181,11 @@ final class Player {
         observe(item)
         player.replaceCurrentItem(with: item)
         current = track
+        if !isSameSong {
+            listened = 0
+            started = .now
+        }
+        lastTick = nil
         currentTime = 0
         duration = 0
         quality = nil
@@ -393,6 +407,13 @@ final class Player {
             duration = itemDuration.seconds
             publish()
         }
+        if time.isNumeric, let current {  // only what was played counts, not what was skipped
+            if isPlaying, !isBuffering, let lastTick, (0.01...1).contains(time.seconds - lastTick) {
+                listened += time.seconds - lastTick
+                heard?(current, listened, duration, started)
+            }
+            lastTick = time.seconds
+        }
         if !isScrubbing, time.isNumeric {
             currentTime = time.seconds
         }
@@ -405,6 +426,8 @@ final class Player {
         player.pause()
         player.seek(to: .zero)
         currentTime = 0
+        listened = 0
+        started = .now
         publish()
     }
 

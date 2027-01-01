@@ -220,6 +220,36 @@ enum Library {
         }
     }
 
+    /// Puts another copy of a song in the place of its file. Its name, cover, lyrics, date and favorite mark stay.
+    /// A copy in another kind of file (FLAC instead of M4A) gets that kind's name. Returns where the song is now.
+    static func replace(_ track: Track, with temp: URL, named name: String, quality: AudioQuality?) throws -> URL {
+        let audio = track.audioURL, ext = (name as NSString).pathExtension.lowercased()
+        guard exists(audio) else { throw CocoaError(.fileNoSuchFile) }
+        let added = modified(audio)
+        var info = Self.track(for: audio).info
+        info.audioQuality = quality
+        var place = audio
+        if ext == audio.pathExtension.lowercased() || !audioExtensions.contains(ext) {
+            _ = try FileManager.default.replaceItemAt(audio, withItemAt: temp)
+        } else {
+            place = uniqueAudioURL(for: (audio.lastPathComponent as NSString).deletingPathExtension + "." + ext)
+            try FileManager.default.moveItem(at: temp, to: place)
+            for (old, new) in zip([lrcURL(for: audio), motionURL(for: audio)] + artworkURLs(for: audio),
+                                  [lrcURL(for: place), motionURL(for: place)] + artworkURLs(for: place)) where exists(old) {
+                try? FileManager.default.moveItem(at: old, to: new)
+            }
+            let favorites = UserDefaults.standard.string(forKey: Favorites.key) ?? ""
+            if Favorites.contains(track, in: favorites) {
+                UserDefaults.standard.set(Favorites.toggled(Self.track(for: place), in: Favorites.toggled(track, in: favorites)), forKey: Favorites.key)
+            }
+            try? FileManager.default.removeItem(at: audio)
+            try? FileManager.default.removeItem(at: infoURL(for: audio))
+        }
+        try write(info, for: place)
+        try? FileManager.default.setAttributes([.modificationDate: added], ofItemAtPath: place.path(percentEncoded: false))  // not new in Recently Added
+        return place
+    }
+
     /// The audio's length read from the file, for older tracks saved without one.
     static func duration(of audio: URL) async -> Double? {
         guard let time = try? await AVURLAsset(url: audio).load(.duration), time.isNumeric, time.seconds > 0 else { return nil }

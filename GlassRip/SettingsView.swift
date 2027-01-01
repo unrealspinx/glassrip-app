@@ -148,6 +148,20 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        LastFMView()
+                    } label: {
+                        LabeledContent {
+                            Text(LastFM.shared.isSignedIn ? (LastFM.shared.isOn ? "On" : "Off") : "Not Connected")
+                        } label: {
+                            Label("Last.fm", systemImage: "dot.radiowaves.left.and.right")
+                        }
+                    }
+                } header: {
+                    Text("Listening history")
+                }
+
+                Section {
                     Toggle("Blur Animated Covers", isOn: $blurAnimatedCover)
                 } header: {
                     Text("Player")

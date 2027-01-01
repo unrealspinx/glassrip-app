@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var previewEqualizer = false  // screenshot workflow
     @State private var previewSources = false
+    @State private var previewLastFM = false
     @State private var showPlayer = false
     @State private var openPanel = NowPlayingView.Panel.artwork
     @State private var openSpeed = false
@@ -29,12 +30,10 @@ struct ContentView: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
-                LibraryTab(model: model, isHome: true, path: $homePath, openPlayer: openPlayer, openSettings: { showSettings = true },
-                           showLibrary: { tab = .library }, showSearch: { tab = .search }, updateDetails: updateDetails)
+                HomeView(model: model, path: $homePath, actions: actions)
             }
             Tab("Library", systemImage: "square.stack.fill", value: AppTab.library) {
-                LibraryTab(model: model, isHome: false, path: $libraryPath, openPlayer: openPlayer, openSettings: { showSettings = true },
-                           showLibrary: {}, showSearch: { tab = .search }, updateDetails: updateDetails)
+                LibraryView(model: model, path: $libraryPath, actions: actions)
             }
             Tab(value: AppTab.search, role: .search) {
                 SearchTab(model: model, query: $query, path: $searchPath, hasServer: !(server.isEmpty && onlineAddress.isEmpty), openSettings: { showSettings = true })
@@ -47,8 +46,13 @@ struct ContentView: View {
         .modifier(FailureAnnouncements(model: model))
         .modifier(RestartAlert(model: model, isActive: !showSettings && !showPlayer))
         .modifier(CopyAlert(model: model, isActive: !showPlayer))
+        .modifier(NewPlaylistAlert(model: model, isActive: !showPlayer))
+        .sheet(item: $model.playlists.importing) { start in
+            ImportView(model: model, start: start) { openMusicPage(.saved($0)) }
+        }
         #if DEBUG
         .sheet(isPresented: $previewEqualizer) { NavigationStack { EqualizerView() } }
+        .sheet(isPresented: $previewLastFM) { NavigationStack { LastFMView() } }
         .sheet(isPresented: $previewSources) { NavigationStack { SourcesView(model: model) } }
         #endif
         .sheet(isPresented: $showSettings) {
@@ -62,9 +66,13 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             if let track = model.player.current { model.restoreDetails(of: track) }
-            Task { await model.route.refresh() }
+            Task {
+                await model.route.refresh()
+                model.playlists.resume()
+                await LastFM.shared.sendPending()
+            }
         }
-        .onOpenURL(perform: offerPairing)
+        .onOpenURL(perform: open)
         .modifier(PairingQuestion(offer: $pairing) { offer in
             model.route.pair(offer)
             showSettings = true
@@ -73,6 +81,24 @@ struct ContentView: View {
         .onChange(of: model.request != nil && model.request?.failure == nil) { _, preparing in
             // Spotify tracks can take half a minute to prepare with nothing playing; auto-lock would suspend the app.
             UIApplication.shared.isIdleTimerDisabled = preparing
+        }
+    }
+
+    private var actions: TabActions {
+        TabActions(openPlayer: openPlayer, openSettings: { showSettings = true }, showSearch: { tab = .search },
+                   showLibrary: { tab = .library }, updateDetails: updateDetails)
+    }
+
+    /// A list of songs opened from Files or another app, or the code from GlassRip on the computer.
+    private func open(_ url: URL) {
+        guard url.isFileURL else { return offerPairing(url) }
+        let covered = showSettings || showPlayer || model.playlists.importing != nil
+        showSettings = false
+        showPlayer = false
+        model.playlists.importing = nil
+        Task {
+            if covered { try? await Task.sleep(for: .milliseconds(700)) }  // a sheet can't appear over a closing one
+            model.playlists.importing = .file(url)
         }
     }
 
@@ -109,6 +135,8 @@ struct ContentView: View {
 
     private func firstAppear() {
         model.reload()
+        model.playlists.load()
+        model.playlists.resume()
         // Launch arguments for testing in the simulator; ignored otherwise.
         let defaults = UserDefaults.standard
         switch defaults.string(forKey: "previewTab") {
@@ -191,12 +219,23 @@ struct ContentView: View {
                 await model.restartServer()
             }
         }
+        switch defaults.string(forKey: "previewImport") {
+        case "choose": model.playlists.importing = .choose
+        case let link?: model.playlists.importing = .link(link)
+        case nil: break
+        }
+        if let name = defaults.string(forKey: "previewPlaylist"), let playlist = model.playlists.all.first(where: { $0.name == name }) {
+            if defaults.bool(forKey: "previewLossless") { model.playlists.setLossless(true, playlist.id) }
+            openMusicPage(.saved(playlist.id))
+        }
+        if let name = defaults.string(forKey: "previewShelf"), let shelf = LibraryShelf(rawValue: name) { openMusicPage(.shelf(shelf)) }
         if let name = defaults.string(forKey: "previewPage") {
             openMusicPage(name == "artist" ? .artist(name: "Sample Artist", id: "UCstub", song: nil)
                           : .album(title: name, artist: "Sample Artist", id: "MPREstub", song: nil, duration: nil))
         }
         #if DEBUG
         previewSources = defaults.bool(forKey: "previewSources")
+        previewLastFM = defaults.bool(forKey: "previewLastFM")
         if defaults.bool(forKey: "previewEqualizer") {
             Equalizer.shared.isOn = true
             Equalizer.shared.gains = Equalizer.Preset.rock.gains
@@ -213,150 +252,10 @@ struct ContentView: View {
     }
 }
 
-// MARK: - Home and Library
-
-/// Home shows what is downloading and shelves of recent songs and albums; Library lists every saved song.
-private struct LibraryTab: View {
-    let model: AppModel
-    let isHome: Bool
-    @Binding var path: [MusicPage]
-    let openPlayer: (NowPlayingView.Panel) -> Void
-    let openSettings: () -> Void
-    let showLibrary: () -> Void
-    let showSearch: () -> Void
-    let updateDetails: (Track) -> Void
-    @State private var search = ""
-    @AppStorage(Favorites.key) private var favorites = ""
-
-    private var filtered: [Track] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return model.tracks }
-        return model.tracks.filter { track in
-            [track.title, track.artist ?? "", track.album ?? ""].contains { $0.localizedStandardContains(query) }
-        }
-    }
-
-    var body: some View {
-        NavigationStack(path: $path) {
-            if isHome {
-                List {
-                    updateStatus
-                    savingSection
-                    if model.tracks.isEmpty {
-                        songs([])
-                    } else {
-                        Shelf(title: "Recently Added", open: showLibrary) {
-                            ForEach(model.tracks.prefix(12)) { songTile($0) }
-                        }
-                        if !albums.isEmpty {
-                            Shelf(title: "Albums", open: nil) {
-                                ForEach(albums.prefix(12)) { albumTile($0) }
-                            }
-                        }
-                    }
-                }
-                .listStyle(.plain)
-                .navigationTitle("Home")
-                .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
-                .libraryChrome(openSettings: openSettings, reload: model.reload)
-                .animation(.smooth, value: model.saving.map(\.id))
-            } else {
-                List {
-                    updateStatus
-                    if search.isEmpty { savingSection }
-                    songs(filtered, isSearching: !search.isEmpty)
-                }
-                .listStyle(.plain)
-                .navigationTitle("Library")
-                .navigationDestination(for: MusicPage.self) { MusicPageView(model: model, page: $0) }
-                .searchable(text: $search, prompt: "Search library")
-                .libraryChrome(openSettings: openSettings, reload: model.reload)
-                .animation(.smooth, value: model.saving.map(\.id))
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var savingSection: some View {
-        let downloading = model.saving.filter { model.downloadKeys.contains($0.track.key ?? "") }
-        if !downloading.isEmpty {
-            Section {
-                ForEach(downloading) { item in
-                    SavingRow(item: item, isCurrent: model.player.isCurrent(item.track)) {
-                        if model.player.isCurrent(item.track) { openPlayer(.artwork) } else { model.play(item.track, in: [item.track]) }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button("Cancel Download", systemImage: "xmark", role: .destructive) { model.cancelSaving(item) }
-                    }
-                }
-            } header: {
-                Text("Downloading")
-            } footer: {
-                Text("Songs join your library when the whole file has arrived. Songs you only stream aren't kept: choose Download in the player's ··· menu to keep one.")
-            }
-        }
-    }
-
-    /// Shown while "Update Details" runs, and its result until dismissed.
-    @ViewBuilder
-    private var updateStatus: some View {
-        if let progress = model.updateProgress {
-            Label { Text(progress) } icon: { ProgressView() }
-        } else if let notice = model.updateNotice {
-            HStack(alignment: .top) {
-                NoticeView(notice: notice)
-                Spacer(minLength: 0)
-                Button("Dismiss", systemImage: "xmark", action: model.dismissUpdateNotice)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .frame(width: 44, height: 44)
-            }
-        }
-    }
-
-    private func songs(_ tracks: [Track], isSearching: Bool = false) -> some View {
-        LibrarySection(model: model, tracks: tracks, isSearching: isSearching, favorites: favorites,
-                       openPlayer: openPlayer, showSearch: showSearch, updateDetails: updateDetails)
-    }
-
-    /// The newest saved song of each album.
-    private var albums: [Track] {
-        var seen = Set<String>()
-        return model.tracks.filter { track in
-            guard let album = track.album, !album.isEmpty else { return false }
-            let artist = track.info.albumArtist ?? track.info.artists?.first ?? ""
-            return seen.insert((album + "\n" + artist).lowercased()).inserted
-        }
-    }
-
-    private func songTile(_ track: Track) -> some View {
-        let play = { model.play(track, in: model.tracks) }
-        return Button {
-            if model.player.isCurrent(track) { openPlayer(.artwork) } else { play() }
-        } label: {
-            AlbumTile(title: track.title, subtitle: track.artist, path: nil, localArtwork: track.artworkURL, client: model.client)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(model.player.isCurrent(track) ? "Opens the player" : "Plays this track")
-        .contextMenu {
-            SongMenu(model: model, track: track, play: play, openPlayer: openPlayer, updateDetails: updateDetails)
-        }
-    }
-
-    private func albumTile(_ track: Track) -> some View {
-        Button {
-            if let page = MusicPage.albumPage(of: track) { path.append(page) }
-        } label: {
-            AlbumTile(title: track.album ?? "", subtitle: track.info.albumArtist ?? track.info.artists?.first,
-                      path: nil, localArtwork: track.artworkURL, client: model.client)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Opens the album")
-    }
-}
+// MARK: - Parts of Home and Library
 
 /// A title above a row of covers that scrolls sideways, like the ones on Apple Music's Home.
-private struct Shelf<Tiles: View>: View {
+struct Shelf<Tiles: View>: View {
     let title: String
     var open: (() -> Void)?
     @ViewBuilder let tiles: () -> Tiles
@@ -399,7 +298,7 @@ private struct Shelf<Tiles: View>: View {
     }
 }
 
-private struct SavingRow: View {
+struct SavingRow: View {
     let item: SavingItem
     let isCurrent: Bool
     let action: () -> Void
@@ -490,7 +389,7 @@ struct NoticeView: View {
 
 // MARK: - Library
 
-private struct LibrarySection: View {
+struct LibrarySection: View {
     let model: AppModel
     let tracks: [Track]
     let isSearching: Bool
@@ -542,7 +441,7 @@ private struct LibrarySection: View {
 }
 
 /// What can be done with a saved song, for its ··· button and for touching and holding it.
-private struct SongMenu: View {
+struct SongMenu: View {
     let model: AppModel
     let track: Track
     let play: () -> Void
@@ -559,6 +458,7 @@ private struct SongMenu: View {
         .disabled(!track.hasLyrics)
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: true) }
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: false) }
+        AddToPlaylistMenu(model: model, songs: [PlaylistSong(track)])
         GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
         Button("Update Details", systemImage: "arrow.clockwise") { updateDetails(track) }
         ShareLink(item: track.audioURL)
@@ -665,7 +565,7 @@ private struct PlayerAccessory: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func libraryChrome(openSettings: @escaping () -> Void, reload: @escaping () -> Void) -> some View {
         tint(.blue)
             .scrollDismissesKeyboard(.interactively)
