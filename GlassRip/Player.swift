@@ -137,6 +137,11 @@ final class Player {
         publish()
     }
 
+    /// A song waiting in the queue has a new file.
+    func refile(_ old: Track, as new: Track) {
+        for at in queue.indices where queue[at].id == old.id { queue[at] = new }
+    }
+
     private var index: Int? { queue.firstIndex { $0.id == current?.id } }
     /// Songs after this one in the queue.
     var leftInQueue: Int { index.map { queue.count - $0 - 1 } ?? 0 }

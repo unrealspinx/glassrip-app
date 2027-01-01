@@ -47,7 +47,7 @@ struct ContentView: View {
         .modifier(RestartAlert(model: model, isActive: !showSettings && !showPlayer))
         .modifier(CopyAlert(model: model, isActive: !showPlayer))
         .modifier(NewPlaylistAlert(model: model, isActive: !showPlayer))
-        .sheet(item: $model.playlists.importing) { start in
+        .sheet(item: Binding(get: { model.playlists.importing }, set: { model.playlists.importing = $0 })) { start in
             ImportView(model: model, start: start) { openMusicPage(.saved($0)) }
         }
         #if DEBUG

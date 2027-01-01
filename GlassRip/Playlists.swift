@@ -381,6 +381,7 @@ final class PlaylistStore {
             activity = .finding(playlist.id)
             let answers = try await model.reach { try await $0.match(batch.map(\.listed)) }.answer
             try Task.checkCancellation()
+            guard answers.count == batch.count else { throw ServerError(message: "The computer's answer didn't fit the songs it was asked for.", code: "bad_match") }
             change(playlist.id) { playlist in
                 for (song, answer) in zip(batch, answers) {
                     guard let index = playlist.songs.firstIndex(where: { $0.id == song.id }) else { continue }
@@ -555,7 +556,8 @@ final class PlaylistStore {
         Diagnostics.log("playlist: \(state.key) is now \(state.audioQuality?.label ?? "lossless")")
         let wasHere = model.player.isCurrent(track)
         model.reload()
-        if wasHere, let new = model.tracks.first(where: { $0.audioURL == audio }) { model.player.swap(to: new) }  // paused: goes on with the new file
+        guard let new = model.tracks.first(where: { $0.audioURL == audio }) else { return }
+        if wasHere { model.player.swap(to: new) } else { model.player.refile(track, as: new) }  // paused: goes on with the new file
     }
 }
 
