@@ -185,6 +185,9 @@ struct CapsuleBar: View {
     var fill = 0.5
     /// It is being dragged through something lying over it.
     var held = false
+    /// The value right now, read many times a second while `isMoving`, for a bar that moves by itself.
+    var live: (() -> Double)?
+    var isMoving = false
     let onChange: (Double) -> Void
     var onEnd: () -> Void = {}
 
@@ -196,8 +199,19 @@ struct CapsuleBar: View {
             let dragging = startValue != nil || held
             ZStack(alignment: .leading) {
                 Rectangle().fill(.ink.opacity(0.22))
-                Rectangle().fill(.ink.opacity(dragging ? 1 : fill))
-                    .frame(width: width * min(max(value, 0), 1))
+                if let live {
+                    // Drawn, not laid out: a view's edge jumps from pixel to pixel, which shows as ticking in a slow bar.
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: dragging || !isMoving)) { _ in
+                        let part = min(max(dragging ? value : live(), 0), 1)
+                        Canvas { context, size in
+                            context.fill(Path(CGRect(x: 0, y: 0, width: size.width * part, height: size.height)), with: .color(Color.ink))
+                        }
+                    }
+                    .opacity(dragging ? 1 : fill)
+                } else {
+                    Rectangle().fill(.ink.opacity(dragging ? 1 : fill))
+                        .frame(width: width * min(max(value, 0), 1))
+                }
             }
             .frame(height: dragging ? 12 : 7)
             .clipShape(.capsule)
@@ -620,6 +634,8 @@ struct PlaybackScrubber: View {
                 value: duration > 0 ? shown / duration : 0,
                 label: "Playback position",
                 valueText: duration > 0 ? "\(Self.spoken(shown / speed)) of \(Self.spoken(duration / speed))" : "Not available yet",
+                live: { duration > 0 ? player.glidingTime / duration : 0 },
+                isMoving: player.isPlaying && !player.isBuffering,
                 onChange: { fraction in
                     player.isScrubbing = true
                     dragValue = fraction * duration

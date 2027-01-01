@@ -19,6 +19,12 @@ final class Player {
         let seconds = player.currentTime().seconds
         return seconds.isFinite ? seconds : currentTime
     }
+    /// For the seek bar, which glides instead of stepping with `currentTime`: the exact time, or the place being
+    /// seeked to until the audio has got there.
+    var glidingTime: Double {
+        let live = liveTime
+        return abs(live - currentTime) < 1 ? live : currentTime
+    }
     private(set) var duration: Double = 0
     /// Lossless or Hi-Res Lossless for the current track's audio; nil for AAC and Opus.
     private(set) var quality: AudioQuality?
