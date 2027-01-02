@@ -101,7 +101,8 @@ enum ArtFlow {
         let sorted = edge.map(luminance).sorted()
         let white = 1.05 / (sorted[sorted.count * 9 / 10] + 0.05)  // contrast ratios, as WCAG counts them
         let black = (sorted[sorted.count / 10] + 0.05) / 0.05
-        return white < 3 && black > white * 1.5
+        // Black has to read over the darkest colours too: over half white and half black, neither does.
+        return white < 3 && black >= 3 && black > white * 1.5
     }
 
     /// Where black text reads better than white over a full-screen clip: over the title and the transport buttons,
@@ -340,6 +341,8 @@ struct MeltingStill: Equatable {
     let readsBlack: Bool
     /// How dark the flow has to be for white text. None over dark colours, which stay as they are.
     let shade: Double
+    /// Parts of the flow are too light for white text, however dark the rest of it is.
+    let glares: Bool
 
     /// `clean` is the same cover without a parental advisory label; only the stripes come from it. `aspect` is the
     /// shape it is shown in, as width by height: a wider or taller picture is cut to it.
@@ -355,7 +358,7 @@ struct MeltingStill: Equatable {
         let shown = whole.map(inner)
         let plain = clean?.cgImage.map { inner(Self.cut($0, to: aspect)) }
         guard let shown, let edge = ArtFlow.edge(of: plain ?? shown) else {
-            (flow, melt, top, topMelt, end, isLight, readsBlack, shade) = (nil, nil, nil, nil, nil, false, false, 0.4)
+            (flow, melt, top, topMelt, end, isLight, readsBlack, shade, glares) = (nil, nil, nil, nil, nil, false, false, 0.4, false)
             return
         }
         let picture = plain ?? shown
@@ -369,6 +372,7 @@ struct MeltingStill: Equatable {
         isLight = lights[lights.count / 10] > 0.75 && ArtFlow.light(of: picture) > 0.5
         readsBlack = isLight || ArtFlow.blackReadsBetter(on: edge)
         shade = isLight ? 0 : max(0, 1 - 0.42 / max(Double(lights[lights.count * 3 / 4]), 0.01))
+        glares = !isLight && lights[lights.count * 9 / 10] > 0.58
     }
 
     /// The share of the height, at the top and at the bottom alike, taken by rows that stand out from the picture just
@@ -536,6 +540,15 @@ struct MeltingArt: View {
                 }
                 // A clip can turn lighter after its first frame, so the text over one always gets some shade.
                 if darkens, let shade = still.map({ videoIsSquare ? max($0.shade, $0.isLight ? 0.6 : 0.35) : $0.shade }), shade > 0 { darkening(shade, from: seam / max(height, 1), width / max(height, 1)) }
+                // White text over a cover that is light in places: only what is too light comes down, and dark colours
+                // stay as they are. This holds with darkening off too, unless the text turns black instead.
+                if let still, !still.isLight, darkens || (still.glares && !still.readsBlack) {
+                    if video == nil {
+                        darkening(1, from: seam / max(height, 1), width / max(height, 1), color: Color(white: 0.46)).blendMode(.darken)
+                    } else if !darkens {  // a blend doesn't reach into the video: an even shade instead
+                        darkening(0.5, from: seam / max(height, 1), width / max(height, 1))
+                    }
+                }
             }
             .frame(width: width, height: height, alignment: .top)
             .clipped()
@@ -558,11 +571,11 @@ struct MeltingArt: View {
     /// One soft gradient that ends just below the cover, where the title is, and is even from there on. It starts over
     /// the last bit of the cover, so no band shows. `end` is where the cover ends and `width` how wide it is, both in
     /// heights of the view.
-    private func darkening(_ shade: Double, from end: CGFloat, _ width: CGFloat) -> some View {
+    private func darkening(_ shade: Double, from end: CGFloat, _ width: CGFloat, color: Color = .black) -> some View {
         let steps: [Double] = [0, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1]
         return LinearGradient(stops: steps.map { step -> Gradient.Stop in
             let eased = step * step * (3 - 2 * step)
-            return Gradient.Stop(color: .black.opacity(shade * eased), location: min(1, max(0, end + width * (0.18 * step - 0.13))))
+            return Gradient.Stop(color: color.opacity(shade * eased), location: min(1, max(0, end + width * (0.18 * step - 0.13))))
         }, startPoint: .top, endPoint: .bottom)
     }
 }

@@ -56,6 +56,14 @@ if [ "${ONLY:-}" = album ]; then
   shot 67b-player-motion-lyrics -previewPlayName "$(song "Paper Boats")" -previewPlayer lyrics -previewControls shown
   exit 0
 fi
+# A cover half white and half dark, with the bottom of the player darkened and not, beside covers that are one or the other.
+if [ "${ONLY:-}" = split ]; then
+  for cover in "Half Light" "Color Field" "White Room" "Night Shift"; do
+    shot "68-$cover" -previewPlayName "$(song "$cover")" -previewPlayer artwork -darkenPlayer YES
+    shot "68b-plain-$cover" -previewPlayName "$(song "$cover")" -previewPlayer artwork -darkenPlayer NO
+  done
+  exit 0
+fi
 # The Dolby Atmos check in Sources with its list, and an album's badges.
 if [ "${ONLY:-}" = atmos ]; then
   shot 60-sources -previewSources YES
