@@ -547,6 +547,7 @@ struct AudioQualitySettingsView: View {
                 .listRowBackground(Color.white.opacity(0.08))
             }
             .scrollContentBackground(.hidden)  // the sheet's own Liquid Glass shows through
+            .contentMargins(.top, 8, for: .scrollContent)  // right under the title
             .navigationTitle("Audio Quality")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -554,7 +555,7 @@ struct AudioQualitySettingsView: View {
             }
         }
         .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
+        .presentationDragIndicator(.hidden)  // one height: there is nothing to drag it to
     }
 }
 
