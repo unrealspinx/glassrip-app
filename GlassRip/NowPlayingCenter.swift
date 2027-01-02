@@ -84,8 +84,55 @@ final class NowPlayingCenter {
     private nonisolated static func animatedArtwork(_ video: URL, id: String) -> MPMediaItemAnimatedArtwork {
         MPMediaItemAnimatedArtwork(
             artworkID: id,
-            previewImageRequestHandler: { _ in await firstFrame(of: video) },
-            videoAssetFileURLRequestHandler: { _ in video })
+            previewImageRequestHandler: { _ in await firstFrame(of: video).map(threeByFour) },
+            videoAssetFileURLRequestHandler: { _ in await threeByFour(video) })
+    }
+
+    /// The lock screen takes 3:4. A taller clip, like a Spotify canvas in its own shape, is cut to it in a copy.
+    private nonisolated static func threeByFour(_ video: URL) async -> URL {
+        let asset = AVURLAsset(url: video)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+              let size = try? await track.load(.naturalSize), size.height > 0, abs(size.width / size.height - 0.75) > 0.01,
+              let duration = try? await asset.load(.duration) else { return video }
+        let files = FileManager.default
+        let place = files.temporaryDirectory.appending(path: "lockscreen-\(video.lastPathComponent)")
+        if let made = try? place.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           let source = try? video.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           made >= source {
+            return place
+        }
+        // The middle of the picture, in even numbers of pixels.
+        let width = (min(size.width, size.height * 3 / 4) / 6).rounded(.down) * 6
+        let cut = CGSize(width: width, height: width * 4 / 3)
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        layer.setTransform(CGAffineTransform(translationX: (cut.width - size.width) / 2, y: (cut.height - size.height) / 2), at: .zero)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+        instruction.layerInstructions = [layer]
+        let composition = AVMutableVideoComposition()
+        composition.renderSize = cut
+        composition.frameDuration = CMTime(value: 1, timescale: 30)
+        composition.instructions = [instruction]
+        guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return video }
+        session.videoComposition = composition
+        let partial = files.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        do {
+            try await session.export(to: partial, as: .mp4)
+            try? files.removeItem(at: place)
+            try files.moveItem(at: partial, to: place)
+            return place
+        } catch {
+            try? files.removeItem(at: partial)
+            return files.fileExists(atPath: place.path(percentEncoded: false)) ? place : video
+        }
+    }
+
+    private nonisolated static func threeByFour(_ image: UIImage) -> UIImage {
+        guard let picture = image.cgImage else { return image }
+        let width = min(CGFloat(picture.width), CGFloat(picture.height) * 3 / 4)
+        let cut = CGRect(x: (CGFloat(picture.width) - width) / 2, y: (CGFloat(picture.height) - width * 4 / 3) / 2,
+                         width: width, height: width * 4 / 3)
+        return picture.cropping(to: cut.integral).map { UIImage(cgImage: $0) } ?? image
     }
 
     private nonisolated static func firstFrame(of video: URL) async -> UIImage? {

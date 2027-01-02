@@ -23,11 +23,6 @@ struct MiniPlayer: View {
         .buttonStyle(.plain)
         .padding(.leading, 14)
         .padding(.trailing, 6)
-        .contextMenu {
-            if model.player.current != nil {
-                Button("Stop Playing", systemImage: "stop.fill", action: model.player.stop)
-            }
-        }
     }
 }
 

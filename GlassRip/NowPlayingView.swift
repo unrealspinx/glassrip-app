@@ -30,8 +30,10 @@ struct NowPlayingView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// The animated artwork clip, once it is on the phone.
     @State private var motion: URL?
-    /// Counts changes to whether this song's animated artwork is shown.
+    /// Counts changes to how this song's animated artwork is shown.
     @State private var canvasChanges = 0
+    /// Width over height of the clip.
+    @State private var motionShape: CGFloat?
     /// The cover that fills the top of the player.
     @State private var coverStill: MeltingStill?
     /// Behind the lyrics and the queue the animated artwork is blurred unless this is turned off in Settings.
@@ -50,7 +52,11 @@ struct NowPlayingView: View {
                 .task(id: motion) {
                     let url = motion
                     motionStill = nil
-                    if let url { motionStill = await MeltingStill.frame(of: url) }
+                    motionShape = nil
+                    if let url {
+                        motionShape = await MotionArtworkView.shape(of: url)
+                        motionStill = await MeltingStill.frame(of: url)
+                    }
                 }
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
@@ -174,7 +180,21 @@ struct NowPlayingView: View {
     private func upper(_ track: Track) -> some View {
         switch shown {
         case .artwork:
-            if fillsTop {
+            if let clip = coverClip, let shape = motionShape {
+                // The canvas where the cover would be, all of its picture in view.
+                GeometryReader { geometry in
+                    let height = max(0, min(geometry.size.height - 36, (geometry.size.width + 15) / shape))
+                    MotionArtworkView(url: clip, isPlaying: player.isPlaying)
+                        .frame(width: height * shape, height: height)
+                        .clipShape(.rect(cornerRadius: 9, style: .continuous))
+                        .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+                        .position(x: geometry.size.width / 2, y: height / 2)
+                        .accessibilityLabel("Canvas")
+                }
+                .contentShape(Rectangle())
+                .gesture(dismissDrag)
+                .transition(.opacity)
+            } else if fillsTop {
                 Color.clear  // the cover fills the top of the player behind everything
                     .contentShape(Rectangle())
                     .gesture(dismissDrag)
@@ -332,15 +352,15 @@ struct NowPlayingView: View {
     private func moreMenu(_ track: Track) -> some View {
         Menu {
             Section {
-                if track.isSaved {
-                    ShareLink(item: track.audioURL)
-                } else if model.isDownloading(track.key) {
-                    Button { model.cancelDownload(track.key) } label: {
-                        Label("Cancel Download", systemImage: "xmark.circle")
-                        Text("Downloading \(Int((model.savingItem(forKey: track.key)?.fraction ?? 0) * 100))%")
+                if !track.isSaved {
+                    if model.isDownloading(track.key) {
+                        Button { model.cancelDownload(track.key) } label: {
+                            Label("Cancel Download", systemImage: "xmark.circle")
+                            Text("Downloading \(Int((model.savingItem(forKey: track.key)?.fraction ?? 0) * 100))%")
+                        }
+                    } else if model.canDownload(track) {
+                        Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
                     }
-                } else if model.canDownload(track) {
-                    Button("Download", systemImage: "arrow.down.circle") { model.download(track) }
                 }
                 AddToPlaylistMenu(model: model, songs: [PlaylistSong(track)])
                 if model.canChooseCopy(track) {
@@ -365,15 +385,7 @@ struct NowPlayingView: View {
                     }
                     .disabled(model.updateProgress != nil)
                 }
-                Button("Stop Playing", systemImage: "stop.fill", action: player.stop)
-                if track.motionURL != nil {
-                    let hidden = CanvasPolicy.isHidden(track)
-                    Button(hidden ? "Show Canvas" : "Remove Canvas", systemImage: hidden ? "play.rectangle" : "rectangle.slash") {
-                        CanvasPolicy.setHidden(!hidden, for: track)
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { canvasChanges += 1 }
-                        player.artworkChanged()
-                    }
-                }
+                if track.motionURL != nil { canvasMenu(track) }
                 // Last, because nothing in these names hangs below the line: a "y" or "p" there makes the menu look tighter at the bottom.
                 GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
             }
@@ -389,6 +401,24 @@ struct NowPlayingView: View {
         }
         .menuOrder(.fixed)  // the status line stays last
         .accessibilityLabel("More")
+    }
+
+    private func canvasMenu(_ track: Track) -> some View {
+        Menu {
+            Picker("Canvas", selection: Binding(get: { CanvasPolicy.mode(of: track) }, set: { mode in
+                CanvasPolicy.setMode(mode, for: track)
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { canvasChanges += 1 }
+                player.artworkChanged()
+            })) {
+                Label { Text("Show Canvas") } icon: { CanvasIcon.show }.tag(CanvasPolicy.Mode.full)
+                Label { Text("Remove Canvas") } icon: { CanvasIcon.remove }.tag(CanvasPolicy.Mode.hidden)
+                Label { Text("Canvas as Cover") } icon: { CanvasIcon.cover }.tag(CanvasPolicy.Mode.cover)
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Label { Text("Canvas") } icon: { CanvasIcon.phone }
+        }
     }
 
     /// "Opus · 77 kbps": one small line at the end of the More menu. Hidden for Lossless songs.
@@ -457,7 +487,7 @@ struct NowPlayingView: View {
 
     /// The animated artwork behind the player; not in landscape, where the player is a short strip.
     private var backgroundMotion: URL? {
-        verticalSizeClass != .compact ? motion : nil
+        verticalSizeClass != .compact && !canvasIsCover ? motion : nil
     }
 
     /// A white cover: the player is white, with black text.
@@ -472,7 +502,12 @@ struct NowPlayingView: View {
     }
 
     /// Covers fill the top of the player, except in landscape.
-    private var fillsTop: Bool { verticalSizeClass != .compact }
+    private var fillsTop: Bool { verticalSizeClass != .compact && coverClip == nil }
+
+    private var canvasIsCover: Bool { player.current.map { CanvasPolicy.mode(of: $0) == .cover } ?? false }
+
+    /// The clip shown in the cover's place, once its shape is known.
+    private var coverClip: URL? { canvasIsCover && motionShape != nil ? motion : nil }
 
     private func loadCover(_ url: URL?) async {
         guard let url else { return coverStill = nil }

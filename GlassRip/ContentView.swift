@@ -492,7 +492,6 @@ struct SongMenu: View {
         }
         GoToButtons(album: MusicPage.albumPage(of: track), artists: MusicPage.artistPages(of: track)) { openPage($0) }
         Button("Update Details", systemImage: "arrow.clockwise") { updateDetails(track) }
-        ShareLink(item: track.audioURL)
         Button("Delete", systemImage: "trash", role: .destructive) { model.delete(track) }
     }
 }
