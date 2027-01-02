@@ -55,6 +55,7 @@ lyrics_shots() {
   for d in YES NO; do shot "46-rim-$d" -previewPlayName "$(song "Gold Rim")" -previewPlayer artwork -darkenPlayer $d; done
   shot 43-search -previewQuery "sample"
   shot 44-artist -previewPage artist
+  shot 44b-artist-pulled -previewPage artist -previewPulled YES
   xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
   shot 45-translation-large-text -previewPlayName "$(song "Barco de Papel")" -previewPlayer lyrics -lyricsTranslation YES -previewControls shown
   xcrun simctl ui "$DEVICE" content_size large

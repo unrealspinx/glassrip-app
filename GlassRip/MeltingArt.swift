@@ -376,6 +376,28 @@ struct MeltingStill: Equatable {
     }
 }
 
+/// A cover's colours going on up from `edge`, where its picture starts, farther than a page can be pulled down.
+struct MeltingAbove: View {
+    let still: MeltingStill
+    let width: CGFloat
+    let edge: CGFloat
+
+    private static let rise: CGFloat = 1200
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let top = still.top {
+                Image(decorative: top, scale: 1).resizable().interpolation(.high).frame(width: width, height: Self.rise + edge)
+            }
+            if let melt = still.topMelt {
+                Image(decorative: melt, scale: 1).resizable().interpolation(.high).frame(width: width, height: width * ArtFlow.reach)
+            }
+        }
+        .offset(y: -Self.rise)
+        .accessibilityHidden(true)
+    }
+}
+
 /// The colours a cover's flow ends in, over the whole view: they go on behind a page longer than the flow.
 struct MeltingEnd: View {
     let still: MeltingStill?
@@ -405,9 +427,6 @@ struct MeltingArt: View {
     var room: CGFloat = 0
     /// Whether the flow below the cover is darkened for white text.
     var darkens = true
-
-    /// How far the colours go above a page that is pulled down: more than it can be pulled.
-    private static let rise: CGFloat = 1200
 
     /// Just below the status bar and the Dynamic Island, so neither covers a part of a still cover.
     @MainActor static var statusBar: CGFloat {
@@ -453,11 +472,7 @@ struct MeltingArt: View {
             .clipped()
             .overlay(alignment: .top) {
                 if let still, start > 0 || fall != nil || rim > 0 {
-                    ZStack(alignment: .bottom) {
-                        layer(still.top, width, Self.rise + start + rim)
-                        layer(still.topMelt, width, width * ArtFlow.reach)
-                    }
-                    .offset(y: -Self.rise)
+                    MeltingAbove(still: still, width: width, edge: start + rim)
                 }
             }
         }

@@ -65,6 +65,7 @@ struct ArtistView: View {
     @State private var cover: UIImage?
     @State private var tint = PageTint.fallback
     @State private var signature: UIImage?
+    @State private var art: MeltingStill?
     @State private var logo: UIImage?
     @State private var bioOpen = false
 
@@ -103,6 +104,7 @@ struct ArtistView: View {
                 }
                 .padding(.bottom, 30)
             }
+            .contentMargins(.top, UserDefaults.standard.bool(forKey: "previewPulled") ? 220 : 0, for: .scrollContent)
             .ignoresSafeArea(edges: .top)
             .scrollEdgeEffectHidden(true, for: .top)  // no blurred bar over the photo
         }
@@ -114,6 +116,7 @@ struct ArtistView: View {
         .safeAreaInset(edge: .bottom) { PageToast(model: model) }
         .task { await load() }
         .task(id: page?.cover) { await loadCover() }
+        .task(id: cover) { if let cover { art = await MeltingStill.make(cover) } }
         .task(id: page?.logo) { logo = await PageImages.logo(page?.logo, client: model.client) }
         .task(id: page?.signature?.url) {
             guard let address = page?.signature?.url else { return }
@@ -136,6 +139,13 @@ struct ArtistView: View {
     private var header: some View {
         ZStack(alignment: .bottom) {
             PageCover(image: cover, tint: tint)
+                .overlay(alignment: .top) {  // pulled down, the photo's colours go on up
+                    if let art {
+                        GeometryReader { geometry in
+                            MeltingAbove(still: art, width: geometry.size.width, edge: art.rim * geometry.size.width)
+                        }
+                    }
+                }
             VStack(alignment: .leading, spacing: 14) {
                 // The name as the artist draws it, or in plain letters.
                 Group {
