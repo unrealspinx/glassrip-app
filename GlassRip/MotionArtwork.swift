@@ -76,23 +76,17 @@ enum CanvasIcon {
     }
 }
 
-/// Animated artwork, looping without sound: 3:4 across the top with its bottom colours flowing on below it,
-/// frame by frame (`flows`), or over the whole view.
+/// Animated artwork, looping without sound: across the view from `start` down, with its colours flowing on below it
+/// and above it, frame by frame (`flows`), or over the whole view.
 struct MotionArtworkView: UIViewRepresentable {
-    /// Width over height of a clip's picture.
-    static func shape(of url: URL) async -> CGFloat? {
-        guard let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
-              let (size, turn) = try? await track.load(.naturalSize, .preferredTransform) else { return nil }
-        let shown = size.applying(turn)
-        return shown.height == 0 ? nil : abs(shown.width / shown.height)
-    }
-
     let url: URL
     let isPlaying: Bool
     var flows = false
-    /// Shown until the first frame has been read.
-    var firstFlow: CGImage?
-    var firstMelt: CGImage?
+    /// Where the picture starts, and its height in widths. The middle of a taller clip is shown.
+    var start: CGFloat = 0
+    var shape: CGFloat = 4 / 3
+    /// Its colours are shown until the first frame has been read.
+    var first: MeltingStill?
 
     final class PlayerView: UIView {
         let video = AVPlayerLayer()
@@ -100,6 +94,11 @@ struct MotionArtworkView: UIViewRepresentable {
         /// past its edge as sharp as it is. What comes after is `melt`, then `flow`.
         private let mirror = CAReplicatorLayer()
         private let mirrorFade = CAGradientLayer()
+        /// The same above the picture's top edge.
+        private let upper = CAReplicatorLayer()
+        private let upperFade = CAGradientLayer()
+        private let topMelt = CALayer()
+        private let topFlow = CALayer()
         private let melt = CALayer()
         private let flow = CALayer()
         private let fade = CAGradientLayer()
@@ -107,6 +106,8 @@ struct MotionArtworkView: UIViewRepresentable {
         var looper: AVPlayerLooper?
         var url: URL?
         var flows = false
+        var start: CGFloat = 0
+        var shape: CGFloat = 4 / 3
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -121,7 +122,12 @@ struct MotionArtworkView: UIViewRepresentable {
             mirror.addSublayer(video)
             layer.addSublayer(flow)
             layer.addSublayer(melt)
-            layer.addSublayer(mirror)
+            upperFade.colors = [0, 0, 0.16, 0.5, 0.84, 1, 1].map { UIColor.black.withAlphaComponent($0).cgColor }
+            upper.instanceTransform = mirror.instanceTransform  // around its middle too: the video's top edge
+            upper.addSublayer(mirror)
+            layer.addSublayer(topFlow)
+            layer.addSublayer(topMelt)
+            layer.addSublayer(upper)
         }
 
         required init?(coder: NSCoder) { nil }
@@ -136,35 +142,54 @@ struct MotionArtworkView: UIViewRepresentable {
 
         func place() {
             guard flows else {
-                mirror.frame = bounds
+                upper.frame = bounds
+                upper.instanceCount = 1
+                upper.mask = nil
+                mirror.frame = upper.bounds
                 mirror.instanceCount = 1
                 mirror.mask = nil
                 video.frame = mirror.bounds
                 flow.isHidden = true
                 melt.isHidden = true
+                topFlow.isHidden = true
+                topMelt.isHidden = true
                 return
             }
-            let width = bounds.width, cover = width * 4 / 3
-            mirror.frame = CGRect(x: 0, y: 0, width: width, height: cover * 2)
+            let width = bounds.width, cover = width * shape, seam = start + cover
+            upper.frame = CGRect(x: 0, y: start - cover * 2, width: width, height: cover * 4)
+            upper.instanceCount = start > 0 ? 2 : 1
+            upperFade.frame = upper.bounds
+            upper.mask = start > 0 ? upperFade : nil
+            mirror.frame = CGRect(x: 0, y: cover * 2, width: width, height: cover * 2)
             mirror.instanceCount = 2
             video.frame = CGRect(x: 0, y: 0, width: width, height: cover)
             mirrorFade.frame = mirror.bounds
             let part = Double(width * 0.05 / max(cover * 2, 1))
             mirrorFade.locations = [0, 0.5, 0.5 + part * 0.25, 0.5 + part * 0.5, 0.5 + part * 0.75, 0.5 + part].map { NSNumber(value: $0) }
             mirror.mask = mirrorFade
-            flow.frame = CGRect(x: 0, y: cover - 1, width: width, height: max(bounds.height - cover + 1, 1))
+            let half = part / 2
+            upperFade.locations = [0, 0.5 - half, 0.5 - half * 0.75, 0.5 - half * 0.5, 0.5 - half * 0.25, 0.5, 1].map { NSNumber(value: $0) }
+            flow.frame = CGRect(x: 0, y: seam - 1, width: width, height: max(bounds.height - seam + 1, 1))
             fade.frame = flow.bounds
-            melt.frame = CGRect(x: 0, y: cover, width: width, height: width * ArtFlow.reach)
+            melt.frame = CGRect(x: 0, y: seam, width: width, height: width * ArtFlow.reach)
+            topFlow.frame = CGRect(x: 0, y: start - MeltingAbove.rise, width: width, height: MeltingAbove.rise + 1)
+            topMelt.frame = CGRect(x: 0, y: start - width * ArtFlow.reach, width: width, height: width * ArtFlow.reach)
             flow.isHidden = false
             melt.isHidden = false
+            topFlow.isHidden = start <= 0
+            topMelt.isHidden = start <= 0
         }
 
-        func show(_ stripes: CGImage?, _ edge: CGImage?) {
+        func show(_ stripes: CGImage?, _ edge: CGImage?, top: CGImage?, topEdge: CGImage?) {
             guard let stripes else { return }
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             flow.contents = stripes
             melt.contents = edge
+            if let top {
+                topFlow.contents = top
+                topMelt.contents = topEdge
+            }
             CATransaction.commit()
         }
 
@@ -201,9 +226,13 @@ struct MotionArtworkView: UIViewRepresentable {
             }
             let time = output.itemTime(forHostTime: CACurrentMediaTime())
             guard output.hasNewPixelBuffer(forItemTime: time),
-                  let frame = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil),
-                  let edge = ArtFlow.edge(of: frame) else { return }
-            show(ArtFlow.image(from: edge, rows: 16), ArtFlow.melt(frame))
+                  let frame = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else { return }
+            let size = item.presentationSize
+            let part = size.width > 0 && size.height > 0 ? min(1, shape * size.width / size.height) : 1  // of the clip's height
+            guard let edge = ArtFlow.edge(of: frame, part: part) else { return }
+            let top = start > 0 ? ArtFlow.edge(of: frame, part: part, top: true) : nil
+            show(ArtFlow.image(from: edge, rows: 16), ArtFlow.melt(frame, part: part),
+                 top: top.flatMap { ArtFlow.above($0, rows: 16) }, topEdge: top == nil ? nil : ArtFlow.melt(frame, part: part, top: true))
         }
     }
 
@@ -215,6 +244,11 @@ struct MotionArtworkView: UIViewRepresentable {
             view.setNeedsLayout()
             view.follow(view.window != nil && flows)
         }
+        if view.start != start || view.shape != shape {
+            view.start = start
+            view.shape = shape
+            view.setNeedsLayout()
+        }
         if view.url != url {
             Diagnostics.log("canvas: opened")
             let player = AVQueuePlayer()
@@ -224,9 +258,9 @@ struct MotionArtworkView: UIViewRepresentable {
             view.looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
             view.video.player = player
             view.url = url
-            view.show(firstFlow, firstMelt)
+            view.show(first?.flow, first?.melt, top: first?.top, topEdge: first?.topMelt)
         } else if !view.hasFlow {
-            view.show(firstFlow, firstMelt)
+            view.show(first?.flow, first?.melt, top: first?.top, topEdge: first?.topMelt)
         }
         // It holds still while the song is paused.
         if isPlaying { view.video.player?.play() } else { view.video.player?.pause() }

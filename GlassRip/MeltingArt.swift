@@ -31,15 +31,17 @@ enum ArtFlow {
         return evened(edge)
     }
 
-    /// The bottom edge of a video frame (BGRA).
-    static func edge(of frame: CVPixelBuffer) -> [SIMD3<Float>]? {
+    /// The bottom or top edge of a video frame (BGRA). `part` is how much of its height is shown, around the middle.
+    static func edge(of frame: CVPixelBuffer, part: CGFloat = 1, top: Bool = false) -> [SIMD3<Float>]? {
         CVPixelBufferLockBaseAddress(frame, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(frame) else { return nil }
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), stride = CVPixelBufferGetBytesPerRow(frame)
         guard width >= columns, height > 8 else { return nil }
         let bytes = base.assumingMemoryBound(to: UInt8.self)
-        let last = height - 1 - height / 100, first = last - height / 50
+        let shown = min(height, Int(CGFloat(height) * part)), start = (height - shown) / 2
+        let first = top ? start + shown / 100 : start + shown - 1 - shown / 100 - shown / 50
+        let last = first + shown / 50
         return evened((0..<columns).map { column -> SIMD3<Float> in
             var sum = SIMD3<Float>(), count: Float = 0
             for y in first...last {
@@ -152,16 +154,17 @@ enum ArtFlow {
         }
     }
 
-    /// The bottom of a video frame (BGRA).
-    static func melt(_ frame: CVPixelBuffer) -> CGImage? {
+    /// The bottom or top of a video frame (BGRA), or of the `part` of its height that is shown.
+    static func melt(_ frame: CVPixelBuffer, part: CGFloat = 1, top: Bool = false) -> CGImage? {
         CVPixelBufferLockBaseAddress(frame, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(frame) else { return nil }
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), stride = CVPixelBufferGetBytesPerRow(frame)
         let deep = Int(Float(width) * depth) + 3
-        guard width >= 32, height > deep else { return nil }
-        let bytes = base.assumingMemoryBound(to: UInt8.self) + (height - deep) * stride
-        return melt(UnsafePointer(bytes), width: width, deep: deep, stride: stride, top: false, blueFirst: true)
+        let shown = min(height, Int(CGFloat(height) * part)), start = (height - shown) / 2
+        guard width >= 32, shown > deep else { return nil }
+        let bytes = base.assumingMemoryBound(to: UInt8.self) + (top ? start : start + shown - deep) * stride
+        return melt(UnsafePointer(bytes), width: width, deep: deep, stride: stride, top: top, blueFirst: true)
     }
 
     /// `source`: the `deep` rows of the cover along its edge, from the top.
@@ -366,13 +369,13 @@ struct MeltingStill: Equatable {
         await Task.detached(priority: .userInitiated) { MeltingStill(image, clean: clean, aspect: aspect) }.value
     }
 
-    /// The first frame of an animated cover.
-    static func frame(of video: URL) async -> MeltingStill? {
+    /// The first frame of an animated cover, in the shape it is shown in.
+    static func frame(of video: URL, aspect: CGFloat = 0.75) async -> MeltingStill? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 600, height: 800)
         guard let frame = try? await generator.image(at: .zero) else { return nil }
-        return await make(UIImage(cgImage: frame.image), aspect: 0.75)
+        return await make(UIImage(cgImage: frame.image), aspect: aspect)
     }
 }
 
@@ -382,7 +385,7 @@ struct MeltingAbove: View {
     let width: CGFloat
     let edge: CGFloat
 
-    private static let rise: CGFloat = 1200
+    static let rise: CGFloat = 1200
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -419,6 +422,9 @@ struct MeltingEnd: View {
 struct MeltingArt: View {
     let still: MeltingStill?
     var video: URL?
+    /// The clip takes a still cover's place, square and below the status bar, and its colours flow up from it too.
+    var videoIsSquare = false
+    var isPlaying = true
     /// How far the flow goes below the cover, in widths. Nil fills the whole view.
     var fall: CGFloat?
     /// How far down a still cover starts. An animated one, made to fill a screen, always starts at the top.
@@ -437,8 +443,9 @@ struct MeltingArt: View {
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            let cover = width * (video == nil ? 1 : 4 / 3)
-            let start = video == nil ? min(drop, max(0, geometry.size.height - cover - room)) : 0
+            let square = video == nil || videoIsSquare
+            let cover = width * (square ? 1 : 4 / 3)
+            let start = square ? min(drop, max(0, geometry.size.height - cover - room)) : 0
             let rim = video == nil ? (still?.rim ?? 0) * width : 0  // covered by the colours
             let seam = start + cover - rim
             let height = fall.map { min(geometry.size.height, seam + width * $0) } ?? geometry.size.height
@@ -446,7 +453,8 @@ struct MeltingArt: View {
                 Color.paper
                 if let video {
                     if let end = still?.end { Image(decorative: end, scale: 1).resizable().interpolation(.high) }
-                    MotionArtworkView(url: video, isPlaying: true, flows: true, firstFlow: still?.flow, firstMelt: still?.melt)
+                    MotionArtworkView(url: video, isPlaying: isPlaying, flows: true, start: start, shape: square ? 1 : 4 / 3,
+                                      first: still)
                 } else if let still {
                     if height > seam {
                         layer(still.flow, width, height - seam + 1).offset(y: seam - 1)  // starts under the cover: no gap
@@ -466,12 +474,13 @@ struct MeltingArt: View {
                         .frame(width: width, height: cover)
                         .offset(y: start)
                 }
-                if darkens, let shade = still?.shade, shade > 0 { darkening(shade, from: seam / max(height, 1), width / max(height, 1)) }
+                // A clip can turn lighter after its first frame, so the text over one always gets some shade.
+                if darkens, let shade = still.map({ videoIsSquare ? max($0.shade, $0.isLight ? 0.6 : 0.35) : $0.shade }), shade > 0 { darkening(shade, from: seam / max(height, 1), width / max(height, 1)) }
             }
             .frame(width: width, height: height, alignment: .top)
             .clipped()
             .overlay(alignment: .top) {
-                if let still, start > 0 || fall != nil || rim > 0 {
+                if let still, !videoIsSquare, start > 0 || fall != nil || rim > 0 {
                     MeltingAbove(still: still, width: width, edge: start + rim)
                 }
             }

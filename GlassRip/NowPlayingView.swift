@@ -32,8 +32,8 @@ struct NowPlayingView: View {
     @State private var motion: URL?
     /// Counts changes to how this song's animated artwork is shown.
     @State private var canvasChanges = 0
-    /// Width over height of the clip.
-    @State private var motionShape: CGFloat?
+    /// The clip `motionStill` was made from, and whether it was cut to the cover's shape.
+    @State private var motionStillKey: [String] = []
     /// The cover that fills the top of the player.
     @State private var coverStill: MeltingStill?
     /// Behind the lyrics and the queue the animated artwork is blurred unless this is turned off in Settings.
@@ -49,14 +49,12 @@ struct NowPlayingView: View {
                 .tint(.ink)
                 .background { backdrop(track) }
                 .environment(\.colorScheme, isLight || darkInk ? .light : .dark)
-                .task(id: motion) {
-                    let url = motion
-                    motionStill = nil
-                    motionShape = nil
-                    if let url {
-                        motionShape = await MotionArtworkView.shape(of: url)
-                        motionStill = await MeltingStill.frame(of: url)
-                    }
+                .task(id: motionKey) {
+                    if motionStillKey != motionKey { motionStill = nil }
+                    motionStillKey = motionKey
+                    guard let url = motion else { return }
+                    let still = await MeltingStill.frame(of: url, aspect: canvasIsCover ? 1 : 0.75)
+                    if !Task.isCancelled { motionStill = still }
                 }
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
@@ -102,9 +100,15 @@ struct NowPlayingView: View {
     private func backdrop(_ track: Track) -> some View {
         ZStack {
             ArtworkBackdrop(url: track.artworkURL, light: isLight)
-            if fillsTop, shown == .artwork, backgroundMotion == nil {
+            if let coverClip, shown == .artwork {
+                // The canvas in the cover's place, its colours flowing on above and below it as it plays.
+                MeltingArt(still: motionStill, video: coverClip, videoIsSquare: true, isPlaying: player.isPlaying,
+                           drop: MeltingArt.statusBar, room: 408, darkens: darkens)
+                    .transition(.opacity)
+            } else if fillsTop, shown == .artwork, backgroundMotion == nil {
                 // The cover goes from edge to edge, and its bottom colours flow down the whole player.
                 MeltingArt(still: coverStill, drop: MeltingArt.statusBar, room: 408, darkens: darkens)  // room for the title and controls
+                    .compositingGroup()  // fades as one picture: layer by layer, the top comes in brighter than the rest
                     .transition(.opacity)
             }
             if let backgroundMotion {
@@ -180,21 +184,7 @@ struct NowPlayingView: View {
     private func upper(_ track: Track) -> some View {
         switch shown {
         case .artwork:
-            if let clip = coverClip, let shape = motionShape {
-                // The canvas where the cover would be, all of its picture in view.
-                GeometryReader { geometry in
-                    let height = max(0, min(geometry.size.height - 36, (geometry.size.width + 15) / shape))
-                    MotionArtworkView(url: clip, isPlaying: player.isPlaying)
-                        .frame(width: height * shape, height: height)
-                        .clipShape(.rect(cornerRadius: 9, style: .continuous))
-                        .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
-                        .position(x: geometry.size.width / 2, y: height / 2)
-                        .accessibilityLabel("Canvas")
-                }
-                .contentShape(Rectangle())
-                .gesture(dismissDrag)
-                .transition(.opacity)
-            } else if fillsTop {
+            if fillsTop {
                 Color.clear  // the cover fills the top of the player behind everything
                     .contentShape(Rectangle())
                     .gesture(dismissDrag)
@@ -491,23 +481,24 @@ struct NowPlayingView: View {
     }
 
     /// A white cover: the player is white, with black text.
-    private var isLight: Bool { backgroundMotion == nil && coverStill?.isLight == true }
+    private var isLight: Bool { backgroundMotion == nil && (coverClip == nil || shown != .artwork) && coverStill?.isLight == true }
 
     /// With the bottom of the player not darkened, its text and controls turn black over colours too light for
     /// white. Only beside the artwork: the lyrics and the queue have their own dark background. The status bar,
     /// over the top of the cover, stays as it is.
     private var darkInk: Bool {
         guard !darkens, shown == .artwork, fillsTop else { return false }
-        return (backgroundMotion == nil ? coverStill : motionStill)?.readsBlack == true
+        return (backgroundMotion == nil && coverClip == nil ? coverStill : motionStill)?.readsBlack == true
     }
 
     /// Covers fill the top of the player, except in landscape.
-    private var fillsTop: Bool { verticalSizeClass != .compact && coverClip == nil }
+    private var fillsTop: Bool { verticalSizeClass != .compact }
 
     private var canvasIsCover: Bool { player.current.map { CanvasPolicy.mode(of: $0) == .cover } ?? false }
 
-    /// The clip shown in the cover's place, once its shape is known.
-    private var coverClip: URL? { canvasIsCover && motionShape != nil ? motion : nil }
+    /// The clip shown in the cover's place, once its first colours are known.
+    private var coverClip: URL? { fillsTop && canvasIsCover && motionStill != nil && motionStillKey == motionKey ? motion : nil }
+    private var motionKey: [String] { [motion?.path ?? "", "\(canvasIsCover)"] }
 
     private func loadCover(_ url: URL?) async {
         guard let url else { return coverStill = nil }
