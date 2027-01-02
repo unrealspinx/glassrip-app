@@ -496,12 +496,28 @@ struct AlbumView: View {
         let text = [genre, page?.year].compactMap { $0 }.joined(separator: " · ")
         let badges = Set(saved.compactMap { $0.info.audioQuality?.losslessBadge })
         let badge = !isPlaylist || badges.isEmpty ? nil : (badges == ["Hi-Res Lossless"] ? "Hi-Res Lossless" : "Lossless")
-        if !text.isEmpty || badge != nil {
+        let marks = albumBadges  // Dolby Atmos, Lossless and Apple Digital Master, as logos, after the genre and year
+        if !text.isEmpty || badge != nil || !marks.isEmpty {
             HStack(spacing: 4) {
-                if !text.isEmpty { Text(text + (badge == nil ? "" : " ·")) }
+                if !text.isEmpty { Text(text + (badge == nil && marks.isEmpty ? "" : " ·")) }
                 if let badge {
                     LosslessMarkView(width: 15, height: 9)
                     Text(badge)
+                }
+                ForEach(marks) { mark in
+                    switch mark {
+                    case .atmos:
+                        AtmosMarkView(height: 10)
+                    case .lossless(let quality):
+                        if let art = quality.classification == .hires ? BadgeArt.hiRes : BadgeArt.lossless {
+                            BadgeArtView(art: art, height: 10)
+                        } else {
+                            LosslessMarkView(width: 15, height: 9)
+                            Text("Lossless")
+                        }
+                    case .master:
+                        if let art = BadgeArt.master { BadgeArtView(art: art, height: 10) } else { Text("Apple Digital Master") }
+                    }
                 }
             }
             .font(.caption.weight(.semibold))
@@ -589,12 +605,6 @@ struct AlbumView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let date = released { Text(date) }
                 Text(songsAndLength(all.count, page?.duration ?? all.compactMap(\.duration).reduce(0, +)))
-                if albumBadges.contains(.master) {
-                    HStack(spacing: 5) {
-                        if let art = BadgeArt.masterMark { BadgeArtView(art: art, height: 11).accessibilityHidden(true) }
-                        Text("Apple Digital Master")
-                    }
-                }
                 if let copyright = page?.copyright, !copyright.isEmpty { Text(copyright) }
             }
             .font(.footnote)
