@@ -97,56 +97,27 @@ extension AudioQuality {
     }
 }
 
-/// The row under an album's description: Dolby Atmos, Lossless or Hi-Res Lossless, Apple Digital Master. Each opens
-/// its explanation.
-struct AlbumBadgeRow: View {
-    let badges: [BadgeInfo]
+/// Dolby Atmos or Lossless in an album's genre and year line, as Apple Music shows them. It opens its explanation.
+struct AlbumBadgeMark: View {
+    let badge: BadgeInfo
     let open: (BadgeInfo) -> Void
-    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 20
+    @ScaledMetric(relativeTo: .caption) private var height: CGFloat = 9
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) { buttons }
-            VStack(alignment: .leading, spacing: 4) { buttons }  // at the largest text sizes
-        }
-        .foregroundStyle(.ink.opacity(0.6))
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var buttons: some View {
-        ForEach(badges) { badge in
-            Button { open(badge) } label: {
-                mark(badge)
-                    .frame(minHeight: 44)  // a comfortable target around a small badge
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(badge.title)
-            .accessibilityHint("Explains the badge")
-        }
-    }
-
-    @ViewBuilder
-    private func mark(_ badge: BadgeInfo) -> some View {
-        switch badge {
-        case .atmos:
-            AtmosMarkView(height: height, tall: true)
-        case .lossless(let quality):
-            if let art = quality.classification == .hires ? BadgeArt.hiRes : BadgeArt.lossless {
-                BadgeArtView(art: art, height: height)
-            } else {  // a build without the outlines
-                HStack(spacing: 4) {
-                    LosslessMarkView(width: height * 1.35, height: height * 0.8)
-                    Text(quality.classification == .hires ? "Hi-Res\nLossless" : "Lossless").font(.caption2.weight(.medium))
+        Button { open(badge) } label: {
+            HStack(spacing: 4) {
+                if badge == .atmos {
+                    AtmosMarkView(height: height)
+                } else {
+                    LosslessMarkView(width: height * 1.67, height: height)
+                    Text(badge.title).lineLimit(1).fixedSize()
                 }
             }
-        case .master:
-            if let art = BadgeArt.master {
-                BadgeArtView(art: art, height: height)
-            } else {
-                Text("Apple\nDigital Master").font(.caption2.weight(.medium))
-            }
+            .contentShape(Rectangle().inset(by: -12))  // a comfortable target around small text
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(badge.title)
+        .accessibilityHint("Explains the badge")
     }
 }
 

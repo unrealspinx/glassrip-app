@@ -394,9 +394,6 @@ struct LosslessMark: Shape {
 /// Badges drawn from outlines in text files a build adds, in LosslessMark.txt's form: sharp at every size.
 enum BadgeArt {
     typealias Outline = (path: Path, size: CGSize)
-    static let lossless = LosslessMark.load("LosslessBadge")
-    static let hiRes = LosslessMark.load("HiResBadge")
-    static let master = LosslessMark.load("AdmBadge")
     static let masterMark = LosslessMark.load("AdmMark")
 }
 

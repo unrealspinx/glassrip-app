@@ -13,7 +13,7 @@ struct SourcesView: View {
     @State private var testing: AudioSource.ID?
     @State private var tested: [AudioSource.ID: Bool] = [:]
     @State private var fading: [AudioSource.ID: Task<Void, Never>] = [:]
-    /// The same for the Dolby Atmos check. It can take a minute, so it holds up nothing else.
+    /// The same for the Dolby Atmos check. It holds up nothing else.
     @State private var checking: Set<AudioSource.ID> = []
     @State private var checked: [AudioSource.ID: Bool] = [:]
     @State private var fadingChecks: [AudioSource.ID: Task<Void, Never>] = [:]
@@ -67,7 +67,7 @@ struct SourcesView: View {
                         } header: {
                             Text("Dolby Atmos Priority")
                         } footer: {
-                            Text("Tap a source's Dolby button to check it: your computer fetches a song from it, and a source that sends Dolby Atmos joins this list. Only a song you turn on Dolby Atmos for asks these, from the top down. Settings › Dolby Atmos chooses the networks.")
+                            Text("Tap a source's Dolby button to check it: a source that has sent Dolby Atmos, or says it has it, joins this list. No song is requested. Only a song you turn on Dolby Atmos for asks these, from the top down. Settings › Dolby Atmos chooses the networks.")
                         }
                     }
 

@@ -448,15 +448,6 @@ struct AlbumView: View {
                             plusSymbol: "arrow.down") { shuffled in play(shown, shuffled: shuffled) }
                     .padding(.top, 12)
                 if let about = page?.about, !about.isEmpty { aboutText(about) }
-                if !albumBadges.isEmpty {
-                    AlbumBadgeRow(badges: albumBadges) { badge in
-                        withTransaction(\.disablesAnimations, true) { badgeInfo = badge }  // the card fades in itself
-                    }
-                    .padding(.top, 8)
-                    #if DEBUG
-                    .onAppear { if UserDefaults.standard.bool(forKey: "previewBadge") { badgeInfo = albumBadges.first } }
-                    #endif
-                }
                 Divider().overlay(.ink.opacity(0.25)).padding(.top, 14)
             }
             .frame(maxWidth: .infinity)
@@ -488,7 +479,12 @@ struct AlbumView: View {
         })
     }
 
-    /// "Hip-Hop/Rap · 2007": the genre comes from songs saved on this iPhone. A playlist's quality follows it.
+    private func explain(_ badge: BadgeInfo) {
+        withTransaction(\.disablesAnimations, true) { badgeInfo = badge }  // the card fades in itself
+    }
+
+    /// "Hip-Hop/Rap · 2007 · Dolby Atmos · Lossless": the genre comes from songs saved on this iPhone. Apple Digital
+    /// Master is only by the credits.
     @ViewBuilder
     private var detailsLine: some View {
         let saved = songs.compactMap(\.saved)
@@ -496,33 +492,41 @@ struct AlbumView: View {
         let text = [genre, page?.year].compactMap { $0 }.joined(separator: " · ")
         let badges = Set(saved.compactMap { $0.info.audioQuality?.losslessBadge })
         let badge = !isPlaylist || badges.isEmpty ? nil : (badges == ["Hi-Res Lossless"] ? "Hi-Res Lossless" : "Lossless")
-        let marks = albumBadges  // Dolby Atmos, Lossless and Apple Digital Master, as logos, after the genre and year
-        if !text.isEmpty || badge != nil || !marks.isEmpty {
+        let marks = albumBadges.filter { $0 != .master }
+        if !marks.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    if !text.isEmpty { Text(text + " ·").lineLimit(1).fixedSize() }
+                    badgeMarks(marks)
+                }
+                VStack(spacing: 4) {  // a long genre or large text
+                    if !text.isEmpty { Text(text) }
+                    HStack(spacing: 4) { badgeMarks(marks) }
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.ink.opacity(0.85))
+            #if DEBUG
+            .onAppear { if UserDefaults.standard.bool(forKey: "previewBadge") { badgeInfo = marks.first } }
+            #endif
+        } else if !text.isEmpty || badge != nil {
             HStack(spacing: 4) {
-                if !text.isEmpty { Text(text + (badge == nil && marks.isEmpty ? "" : " ·")) }
+                if !text.isEmpty { Text(text + (badge == nil ? "" : " ·")) }
                 if let badge {
                     LosslessMarkView(width: 15, height: 9)
                     Text(badge)
-                }
-                ForEach(marks) { mark in
-                    switch mark {
-                    case .atmos:
-                        AtmosMarkView(height: 10)
-                    case .lossless(let quality):
-                        if let art = quality.classification == .hires ? BadgeArt.hiRes : BadgeArt.lossless {
-                            BadgeArtView(art: art, height: 10)
-                        } else {
-                            LosslessMarkView(width: 15, height: 9)
-                            Text("Lossless")
-                        }
-                    case .master:
-                        if let art = BadgeArt.master { BadgeArtView(art: art, height: 10) } else { Text("Apple Digital Master") }
-                    }
                 }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.ink.opacity(0.85))
             .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func badgeMarks(_ marks: [BadgeInfo]) -> some View {
+        ForEach(marks) { mark in
+            if mark != marks.first { Text("·").accessibilityHidden(true) }
+            AlbumBadgeMark(badge: mark, open: explain)
         }
     }
 
@@ -605,6 +609,17 @@ struct AlbumView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let date = released { Text(date) }
                 Text(songsAndLength(all.count, page?.duration ?? all.compactMap(\.duration).reduce(0, +)))
+                if albumBadges.contains(.master) {
+                    Button { explain(.master) } label: {
+                        HStack(spacing: 5) {
+                            if let art = BadgeArt.masterMark { BadgeArtView(art: art, height: 11).accessibilityHidden(true) }
+                            Text("Apple Digital Master")
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Explains the badge")
+                }
                 if let copyright = page?.copyright, !copyright.isEmpty { Text(copyright) }
             }
             .font(.footnote)
