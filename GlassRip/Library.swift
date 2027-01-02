@@ -81,6 +81,8 @@ struct Track: Identifiable, Hashable {
     var lrcURL: URL?
     var motionURL: URL?
     var isSaved = true
+    /// Streaming, and its lyrics (and perhaps its names and cover) are still on their way from the computer.
+    var detailsPending = false
     /// Stable key (see TrackID); for older downloads it comes from the saved source link.
     var key: String?
 

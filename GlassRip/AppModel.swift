@@ -53,6 +53,9 @@ struct SavingItem: Identifiable {
 /// key to `downloadKeys`; the file then moves into the library with its sidecars, at once if every byte
 /// has arrived, otherwise when it has. Saved tracks never contact the computer.
 ///
+/// A song starts as soon as its audio is ready. Its lyrics, and now and then its names or cover, follow while it
+/// plays (`Track.detailsPending`); a download waits for them.
+///
 /// A song picked on an album or playlist continues into the songs after it (`upNext`). When little is left
 /// to play, the computer names similar songs, which follow (`autoplay`). Only the very next song is prepared
 /// ahead: once the current transfer is done it is sent to the iPhone too ("prefetch").
@@ -230,7 +233,7 @@ final class AppModel {
     /// Whether Download was chosen for this song and it is still arriving.
     func isDownloading(_ key: String?) -> Bool {
         guard let key else { return false }
-        return downloadKeys.contains(key) && saving.contains { $0.track.key == key }
+        return downloadKeys.contains(key) && (saving.contains { $0.track.key == key } || streamed[key] != nil)
     }
 
     /// Whether Download can keep this streaming song: it is arriving or has arrived, and isn't saved.
@@ -536,7 +539,7 @@ final class AppModel {
         let started = Date()
         do {
             let asked = TrackID.key(for: link).map(askedCopies.contains) ?? false
-            let reached = try await reach { try await $0.resolve(link, patient: asked) }
+            let reached = try await reach { try await $0.resolve(link, patient: asked, late: true) }
             let client = reached.client
             var state = reached.answer
             guard isActive(original) else { return }
@@ -562,7 +565,7 @@ final class AppModel {
                 if Date().timeIntervalSince(started) > 900 {
                     throw ServerError(message: "Your computer took more than 15 minutes to prepare this track.", code: "timeout")
                 }
-                state = try await nextStatus(after: state, client: client)
+                state = try await nextStatus(after: state, client: client, late: true)
                 guard isActive(original) else { return }
             }
             Diagnostics.log("ready \(state.key) after \(Int(Date().timeIntervalSince(started) * 1000)) ms")
@@ -589,9 +592,9 @@ final class AppModel {
 
     /// The next stage of a preparation. Waits on the computer for a change; an older server that
     /// answers at once is asked again after a second.
-    func nextStatus(after state: PreparedTrack, client: ServerClient) async throws -> PreparedTrack {
+    func nextStatus(after state: PreparedTrack, client: ServerClient, late: Bool = false) async throws -> PreparedTrack {
         let asked = Date()
-        let next = try await client.status(state.key, wait: 10)
+        let next = try await client.status(state.key, wait: 10, late: late)
         if next.stage == state.stage, Date().timeIntervalSince(asked) < 0.5 {
             try await Task.sleep(for: .seconds(1))
         }
@@ -605,6 +608,7 @@ final class AppModel {
         if let item = savingItem(forKey: state.key) { return item.track }
         var (item, download) = try makeDownload(state, client: client)
         item.track.motionURL = motion
+        item.track.detailsPending = state.detailsPending == true
         downloads[state.key] = download
         saving.insert(item, at: 0)
         download.start()
@@ -613,17 +617,36 @@ final class AppModel {
         return item.track
     }
 
-    /// A slow lyrics or artwork site never holds a song back, so its cover or lyrics may reach the computer
-    /// after the song was sent. Asked for again a few times, for the songs that came without them; until then the
-    /// cover from the list stands in.
+    /// A song is never held back for its lyrics, so they (and now and then its names and cover) reach the computer
+    /// after the song was sent, which says so as soon as they are there. Until then the cover from the list stands in.
+    /// A computer before 1.8 doesn't say: it is asked again a few times, for the songs that came without them.
     private func fetchLateDetails(_ sent: PreparedTrack, client: ServerClient, listed: String?) async {
         let noCover = sent.artworkData == nil, noLyrics = (sent.lyrics?.synced ?? "").isEmpty
-        guard noCover || noLyrics else { return }
+        let pending = sent.detailsPending == true
+        guard noCover || noLyrics || pending else { return }
+        defer { if pending { detailsSettled(sent.key) } }
         var standIn: URL?
         if noCover, let listed, let data = try? await client.data(path: listed), UIImage(data: data) != nil,
            let track = savingItem(forKey: sent.key)?.track, track.artworkURL == nil {
             try? applyDetails(track.info, synced: nil, artwork: (data, data.first == 0x89 ? "png" : "jpg"), to: track, key: sent.key)
             standIn = savingItem(forKey: sent.key)?.track.artworkURL
+        }
+        if pending {
+            let end = Date.now + 60
+            while Date.now < end, savingItem(forKey: sent.key) != nil {
+                guard let late = try? await client.status(sent.key, wait: 20, details: true), late.stage == "ready" else {
+                    try? await Task.sleep(for: .seconds(2))  // the connection changed, or the computer restarted
+                    continue
+                }
+                if late.detailsPending == true { continue }
+                guard let track = savingItem(forKey: sent.key)?.track else { return }
+                Diagnostics.log("details of \(sent.key) arrived after the song")
+                let cover = noCover && track.artworkURL == standIn ? late.artworkData : nil
+                let synced = track.lrcURL == nil ? late.lyrics?.synced : nil
+                try? applyDetails(late.info, synced: synced, artwork: cover, to: track, key: sent.key)
+                return
+            }
+            return
         }
         for wait in [6, 15, 40] {
             try? await Task.sleep(for: .seconds(wait))
@@ -636,6 +659,13 @@ final class AppModel {
             try? applyDetails(late.info, synced: late.lyrics?.synced, artwork: cover, to: track, key: sent.key)
             return
         }
+    }
+
+    /// Nothing more is coming for a streaming song: a download that only waited for this is saved now.
+    private func detailsSettled(_ key: String) {
+        guard savingItem(forKey: key)?.track.detailsPending == true else { return }
+        changeStream(key) { $0.track.detailsPending = false }
+        if downloadKeys.contains(key), streamed[key] != nil { keepStreamed(key) } else { index() }
     }
 
     /// A transfer for a prepared track into its Incomplete folder, with its artwork and lyrics beside it. Not started.
@@ -702,6 +732,7 @@ final class AppModel {
                 guard state.stage != "failed", !Task.isCancelled else { return }
                 state = try await nextStatus(after: state, client: client)
             }
+            state = await client.withDetails(state)
             while request != nil || downloads.keys.contains(where: { $0 != bulkKey }) {  // the song being played goes first
                 try await Task.sleep(for: .milliseconds(500))
             }
@@ -771,16 +802,16 @@ final class AppModel {
         var item = saving.remove(at: index)
         switch result {
         case .success(let part):
-            guard let download, !downloadKeys.contains(key) else {
+            guard let download, item.track.detailsPending || !downloadKeys.contains(key) else {
                 save(item, from: part, key: key)
                 break
             }
             item.received = item.total
-            streamed[key] = Streamed(item: item, download: download, part: part)  // not saved: Download keeps it
+            streamed[key] = Streamed(item: item, download: download, part: part)  // not saved: Download keeps it, once its details are here
             Diagnostics.log("streamed \(key): complete, \(item.total) bytes, not saved")
             if item.track.motionURL == nil, let client { Task { await self.streamMotion(key, client: client) } }
             trimStreamed()
-            return reload()
+            return index()  // the library is as it was
         case .failure(let error):
             var failure = ServerClient.describe(error)
             let downloading = downloadKeys.contains(key)
@@ -968,10 +999,10 @@ final class AppModel {
     func download(_ track: Track) {
         guard canDownload(track), let key = track.key else { return }
         downloadKeys.insert(key)
-        if streamed[key] != nil {
+        if let done = streamed[key], !done.item.track.detailsPending {
             keepStreamed(key)
         } else {
-            Diagnostics.log("download \(key): saved once every byte has arrived")
+            Diagnostics.log("download \(key): saved once every byte and its details have arrived")
         }
     }
 
@@ -992,7 +1023,7 @@ final class AppModel {
     /// Discards finished streams that weren't downloaded, except the song playing and the last two.
     private func trimStreamed() {
         let playing = player.current?.key
-        let old = streamed.filter { $0.key != playing }.sorted { $0.value.finished > $1.value.finished }.dropFirst(2)
+        let old = streamed.filter { $0.key != playing && !downloadKeys.contains($0.key) }.sorted { $0.value.finished > $1.value.finished }.dropFirst(2)
         for (key, _) in old {
             streamed[key] = nil
             Library.removeIncomplete(key)
@@ -1004,7 +1035,7 @@ final class AppModel {
     /// show it. Asked for as soon as the stream starts: the computer searches while the audio still arrives, so
     /// the clip is usually there before the song finishes transferring.
     private func streamMotion(_ key: String, client: ServerClient) async {
-        guard let clip = await client.motion("tracks/\(key)/motion", patience: 80).clip,
+        guard let clip = await client.motion("tracks/\(key)/motion", patience: 120).clip,
               streamed[key] != nil || saving.contains(where: { $0.track.key == key }) || prefetches[key] != nil,
               let folder = try? Library.incompleteFolder(for: key) else { return }
         let url = folder.appending(path: "motion.mp4")
@@ -1013,7 +1044,7 @@ final class AppModel {
         streamed[key]?.item.track.motionURL = url
         prefetches[key]?.item.track.motionURL = url
         Diagnostics.log("motion \(key): ready for the player")
-        reload()
+        index()
     }
 
     /// Stops a download. The song playing keeps streaming; any other transfer stops and what arrived is discarded.
@@ -1095,10 +1126,12 @@ final class AppModel {
                 state = try await nextStatus(after: state, client: reached.client)
             }
             guard track(forKey: state.key) == nil else { return }
-            if streamed[state.key] != nil {  // streamed a moment ago: save that copy
+            if let done = streamed[state.key] {  // streamed a moment ago: save that copy
                 downloadKeys.insert(state.key)
-                return keepStreamed(state.key)
+                if !done.item.track.detailsPending { keepStreamed(state.key) }
+                return
             }
+            state = await reached.client.withDetails(state)
             guard savingItem(forKey: state.key) == nil else { return }
             downloadKeys.insert(state.key)
             if let early = prefetches.removeValue(forKey: state.key) {  // sent early as the next song: start over, once
@@ -1266,7 +1299,7 @@ final class AppModel {
                 let oldMotion = savingItem(forKey: key)?.track.motionURL
                 changeStream(key) { $0.track.motionURL = url }
                 if let oldMotion, oldMotion.deletingLastPathComponent() == folder { try? FileManager.default.removeItem(at: oldMotion) }
-                reload()
+                index()
             }
             updateNotice = Notice(kind: .success, message: "Updated the song's details.")
         } catch {
@@ -1311,7 +1344,7 @@ final class AppModel {
         if cover != nil, let oldCover, oldCover.deletingLastPathComponent() == folder {
             try? FileManager.default.removeItem(at: oldCover)
         }
-        reload()
+        index()
     }
 
     /// Changes a streaming song wherever it is kept: arriving, finished, or sent ahead for the queue.

@@ -15,6 +15,8 @@ struct SearchTab: View {
     @State private var isSearching = false
     @State private var searchNotice: Notice?
     @State private var sourceNotice: String?
+    /// While clean songs in the results may still be replaced by their explicit versions: the final results.
+    @State private var settling: Task<[SearchResult]?, Never>?
     /// The artist named exactly what was searched, shown above the songs, and the search it belongs to.
     @State private var hits: SearchHits?
     @State private var hitsQuery = ""
@@ -291,7 +293,13 @@ struct SearchTab: View {
 
     private func play(_ result: SearchResult) {
         remember(text)
-        model.play(result)  // similar songs follow, not the other results
+        guard let settling, result.explicit != true else { return model.play(result) }  // similar songs follow, not the other results
+        Task {  // at most a moment: the explicit version plays if there is one
+            let final = await settling.value ?? []
+            model.play(final.first { $0.key == result.key } ?? final.first {
+                Names.baseTitle($0.displayTitle) == Names.baseTitle(result.displayTitle) && $0.artists?.first == result.artists?.first
+            } ?? result)
+        }
     }
 
     @ViewBuilder
@@ -327,6 +335,7 @@ struct SearchTab: View {
             return
         }
         isSearching = true
+        settling = nil
         let asked = request
         // Only typing is waited out, and briefly: a tapped recent search or the Search key goes at once.
         let typing = text != lastText && !recentList.contains { $0.caseInsensitiveCompare(text) == .orderedSame }
@@ -353,6 +362,9 @@ struct SearchTab: View {
             results = found
             sourceNotice = answer.notice
             searchNotice = nil
+            if answer.more == true {
+                settling = Task { try? await model.reach { try await $0.search(text, source: .youtube) }.answer.results }
+            }
         } catch {
             guard !Task.isCancelled else { return Diagnostics.log("search: cancelled while sending") }
             results = []
@@ -361,6 +373,12 @@ struct SearchTab: View {
         }
         resultsQuery = asked
         isSearching = false
+        if let running = settling {
+            let final = await running.value ?? []
+            guard !Task.isCancelled else { return }
+            if !final.isEmpty { results = final }
+            settling = nil
+        }
         let found = await named
         guard !Task.isCancelled else { return }
         hits = found
@@ -371,7 +389,7 @@ struct SearchTab: View {
     private func songs(_ text: String) async throws -> SearchAnswer {
         let first: Result<SearchAnswer, Error>
         do {
-            let answer = try await model.reach { try await $0.search(text, source: .youtube) }.answer
+            let answer = try await model.reach { try await $0.search(text, source: .youtube, quick: true) }.answer
             if !answer.results.isEmpty { return answer }
             first = .success(answer)
         } catch {

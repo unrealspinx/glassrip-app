@@ -42,6 +42,8 @@ struct PreparedTrack: Decodable {
     var artwork: Artwork?
     /// The quality of the copy these bytes come from (lossless copies are under the song's own key).
     var audioQuality: AudioQuality?
+    /// Ready, but the lyrics (and perhaps the names and the cover) are still being looked up.
+    var detailsPending: Bool?
     var error: String?
     var detail: String?
     var code: String?
@@ -136,10 +138,12 @@ enum SearchSource: String {
     case jiosaavn, youtube
 }
 
-/// GET /search: the results, and why they aren't from the first choice of source, if so.
+/// GET /search: the results, and why they aren't from the first choice of source, if so. `more`: some clean songs
+/// may still be replaced by their explicit versions, which the same search without `quick` answers with.
 struct SearchAnswer: Decodable {
     var results: [SearchResult]
     var notice: String?
+    var more: Bool?
 }
 
 /// GET /search/artist: the artist named exactly what was searched, with a picture (Spotify's, else Apple
@@ -199,6 +203,18 @@ struct ServerClient {
     let base: URL
     let token: String
 
+    /// For requests the computer answers only once something has happened, so that they don't use up the few
+    /// connections to it that searches and covers share.
+    private static let waiting: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpMaximumConnectionsPerHost = 12
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
+    /// The computer's online address, where every byte takes its time.
+    private var isOnline: Bool { base.scheme?.lowercased() == "https" }
+
     init?(address: String, token: String) {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return nil }
@@ -241,10 +257,13 @@ struct ServerClient {
     }
 
     /// Songs from JioSaavn or YouTube through the computer. Cancelling the task cancels the request.
-    /// Servers before JioSaavn support ignore `source` and search YouTube Music.
-    func search(_ query: String, source: SearchSource) async throws -> SearchAnswer {
+    /// Servers before JioSaavn support ignore `source` and search YouTube Music. `quick` doesn't wait for explicit
+    /// versions of clean songs (see `SearchAnswer.more`); servers before 1.8 ignore it.
+    func search(_ query: String, source: SearchSource, quick: Bool = false) async throws -> SearchAnswer {
         var get = request("search", timeout: 30)
-        get.url = get.url?.appending(queryItems: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "source", value: source.rawValue)])
+        var items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "source", value: source.rawValue)]
+        if quick { items.append(URLQueryItem(name: "quick", value: "1")) }
+        get.url = get.url?.appending(queryItems: items)
         return try JSONDecoder().decode(SearchAnswer.self, from: try await send(get))
     }
 
@@ -311,9 +330,14 @@ struct ServerClient {
     /// the audio: ask at `tracks/<key>/motion` for a streamed track, or `jobs/<id>/motion` after a refresh.
     /// `definite` is true when the server answered for sure: a clip, or "this album has no animated artwork".
     /// It is false when the computer couldn't be reached, refused the token or never finished.
-    func motion(_ path: String, patience: Int = 40) async -> (clip: Data?, definite: Bool) {
-        for _ in 0..<patience {
-            guard let (data, response) = try? await URLSession.shared.data(for: request(path, timeout: 20)),
+    /// The computer answers the moment it knows; one before 1.8 answers at once and is asked again.
+    func motion(_ path: String, patience: TimeInterval = 60) async -> (clip: Data?, definite: Bool) {
+        let end = Date.now + patience
+        while Date.now < end, !Task.isCancelled {
+            var get = request(path, timeout: 40)
+            get.url = get.url?.appending(queryItems: [URLQueryItem(name: "wait", value: "20")])
+            let asked = Date.now
+            guard let (data, response) = try? await Self.waiting.data(for: get),
                   let status = (response as? HTTPURLResponse)?.statusCode else { return (nil, false) }
             if status == 200 { return (data, true) }
             if status == 404 {
@@ -321,7 +345,7 @@ struct ServerClient {
                 return (nil, reply?["code"] as? String == "no_motion")
             }
             guard status == 202 else { return (nil, false) }
-            try? await Task.sleep(for: .seconds(1.5))
+            if Date.now.timeIntervalSince(asked) < 1 { try? await Task.sleep(for: .seconds(1.5)) }
         }
         return (nil, false)
     }
@@ -347,12 +371,17 @@ struct ServerClient {
     /// `prefetch` marks the next song in the queue, which the computer prepares without delaying a tap.
     /// `patient` is for a copy asked for by name, which the computer then waits longer for.
     /// `wanted` is the copy a playlist downloads, whatever was chosen for playing; an ordinary one is always Opus.
-    func resolve(_ link: String, prefetch: Bool = false, patient: Bool = false, as wanted: LosslessPolicy.Copy? = nil) async throws -> PreparedTrack {
+    /// `late` is for a song someone waits to hear: it is ready as soon as its audio is, and `PreparedTrack.detailsPending`
+    /// says that its lyrics follow. Servers before 1.8 ignore it.
+    func resolve(_ link: String, prefetch: Bool = false, patient: Bool = false, as wanted: LosslessPolicy.Copy? = nil,
+                 late: Bool = false) async throws -> PreparedTrack {
         var post = request("resolve", timeout: 20)
         post.httpMethod = "POST"
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["url": link]
         if prefetch { body["prefetch"] = true }
+        if late { body["late"] = true }
+        if late, isOnline { body["cover"] = false }  // most of the answer: it comes with the details, while the song starts
         if await OpusSupport.playable {  // AAC when the iPhone can't play Opus
             let chosen = StreamFormat.chosen
             body["audio"] = (wanted != nil && chosen == .aac ? .opus : chosen).rawValue
@@ -370,11 +399,23 @@ struct ServerClient {
     }
 
     /// The track's stage. With `wait`, the computer answers as soon as the stage changes, or after that
-    /// many seconds (servers before 1.4.2 answer at once).
-    func status(_ key: String, wait: Int = 0) async throws -> PreparedTrack {
+    /// many seconds (servers before 1.4.2 answer at once). With `details` it waits for the details of a song that
+    /// is ready instead. `late` leaves the cover out when away from home, as in `resolve`.
+    func status(_ key: String, wait: Int = 0, details: Bool = false, late: Bool = false) async throws -> PreparedTrack {
         var get = request("tracks/\(key)", timeout: TimeInterval(15 + wait))
-        if wait > 0 { get.url = get.url?.appending(queryItems: [URLQueryItem(name: "wait", value: String(wait))]) }
-        return try JSONDecoder().decode(PreparedTrack.self, from: try await send(get))
+        var items: [URLQueryItem] = []
+        if wait > 0 { items.append(URLQueryItem(name: "wait", value: String(wait))) }
+        if details { items.append(URLQueryItem(name: "details", value: "1")) }
+        if late, isOnline { items.append(URLQueryItem(name: "cover", value: "0")) }
+        if !items.isEmpty { get.url = get.url?.appending(queryItems: items) }
+        return try JSONDecoder().decode(PreparedTrack.self, from: try await send(get, in: wait > 0 ? Self.waiting : .shared))
+    }
+
+    /// A ready song with the details that were still being looked up, waiting for them up to 20 seconds.
+    func withDetails(_ state: PreparedTrack) async -> PreparedTrack {
+        guard state.detailsPending == true, let full = try? await status(state.key, wait: 20, details: true),
+              full.stage == "ready" else { return state }
+        return full
     }
 
     /// Lets the computer start finding a song's audio, artwork and lyrics before it is tapped. Best effort:
@@ -413,17 +454,20 @@ struct ServerClient {
     /// GET /album/motion: the album's Apple Music animated artwork, or nil when it has none or the computer
     /// can't be reached. Waits while the computer is still looking.
     func albumMotion(album: String, artist: String, songs: [String] = [], duration: Double? = nil) async -> Data? {
-        for _ in 0..<40 {
-            var get = request("album/motion", timeout: 20)
-            var items = [URLQueryItem(name: "album", value: album), URLQueryItem(name: "artist", value: artist)]
+        let end = Date.now + 60
+        while Date.now < end {
+            var get = request("album/motion", timeout: 40)
+            var items = [URLQueryItem(name: "album", value: album), URLQueryItem(name: "artist", value: artist),
+                         URLQueryItem(name: "wait", value: "20")]
             items += songs.map { URLQueryItem(name: "single", value: $0) }
             if let duration { items.append(URLQueryItem(name: "duration", value: String(duration))) }
             get.url = get.url?.appending(queryItems: items)
-            guard let (data, response) = try? await URLSession.shared.data(for: get),
+            let asked = Date.now
+            guard let (data, response) = try? await Self.waiting.data(for: get),
                   let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
             if status == 200 { return data }
             guard status == 202 else { return nil }
-            try? await Task.sleep(for: .seconds(1.5))
+            if Date.now.timeIntervalSince(asked) < 1 { try? await Task.sleep(for: .seconds(1.5)) }
             if Task.isCancelled { return nil }
         }
         return nil
@@ -502,8 +546,8 @@ struct ServerClient {
         try await send(request(path, timeout: 15))
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
-        let (data, response) = try await URLSession.shared.data(for: request)
+    private func send(_ request: URLRequest, in session: URLSession = .shared) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             let error = Self.serverError(status: status, data: data)

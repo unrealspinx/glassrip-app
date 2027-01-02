@@ -535,6 +535,7 @@ final class PlaylistStore {
             try Task.checkCancellation()
             state = try await model.nextStatus(after: state, client: reached.client)
         }
+        state = await reached.client.withDetails(state)
         if job.lossless, state.audioQuality?.losslessBadge == nil {  // the computer answers with the ordinary copy when there is no other
             change(job.song.id, in: job.playlist) { $0.noLossless = true }
             if job.replacing != nil { return }

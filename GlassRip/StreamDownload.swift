@@ -79,14 +79,14 @@ final class StreamDownload: NSObject, AVAssetResourceLoaderDelegate, URLSessionD
         queue.sync { (received, total) }
     }
 
-    /// Whether enough audio has arrived to start playing: about 8 seconds, not counting the index and
+    /// Whether enough audio has arrived to start playing: about 4 seconds, not counting the index and
     /// artwork in front of it, which can be larger than that. Lossless copies need more bytes for that than
-    /// AAC. Without a length, a thirtieth of the file is about 8 seconds of a typical song.
+    /// AAC. Without a length, a sixtieth of the file is about 4 seconds of a typical song.
     var canStart: Bool {
         queue.sync {
-            var needed = total / 30
-            if let duration, duration > 8 { needed = Int64(Double(total) * 8 / duration) }
-            return received >= min(total, (audioStart ?? 128 * 1024) + max(128 * 1024, needed))
+            var needed = total / 60
+            if let duration, duration > 8 { needed = Int64(Double(total) * 4 / duration) }
+            return received >= min(total, (audioStart ?? 128 * 1024) + max(64 * 1024, needed))
         }
     }
 
@@ -271,7 +271,7 @@ final class StreamDownload: NSObject, AVAssetResourceLoaderDelegate, URLSessionD
     }
 
     private func report() {
-        guard received - lastReported >= 128 * 1024 else { return }
+        guard received - lastReported >= (received < 1024 * 1024 ? 32 : 128) * 1024 else { return }  // closer together until it plays
         lastReported = received
         let (done, size) = (received, total)
         DispatchQueue.main.async { [self] in onProgress?(done, size) }

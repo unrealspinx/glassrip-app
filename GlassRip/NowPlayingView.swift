@@ -921,6 +921,10 @@ private struct LyricsPanel: View {
                         translationStatus
                         source("Synced lyrics", track.info.syncedLyricsSource)
                         Color.clear.frame(height: 220)  // the last lines can also reach the top
+                    } else if track.detailsPending {
+                        ProgressView("Finding lyrics…")
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 60)
                     } else {
                         ContentUnavailableView(
                             "Lyrics unavailable", systemImage: "quote.bubble",
