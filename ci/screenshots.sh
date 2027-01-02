@@ -52,6 +52,7 @@ lyrics_shots() {
   launch -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewKoreanLyrics YES -lyricsTranslation YES -lyricsPronunciation YES; sleep 5
   for n in 1 2 3; do snap "41-korean-$n"; sleep 0.8; done
   shot 42-audio-quality -previewPlayName "$(song "Color Field")" -previewPlayer artwork -previewAudioQuality YES
+  for d in YES NO; do shot "46-rim-$d" -previewPlayName "$(song "Gold Rim")" -previewPlayer artwork -darkenPlayer $d; done
   shot 43-search -previewQuery "sample"
   shot 44-artist -previewPage artist
   xcrun simctl ui "$DEVICE" content_size accessibility-extra-large

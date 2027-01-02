@@ -270,6 +270,9 @@ enum ArtFlow {
 /// A picture for `MeltingArt`, with what goes on past its edges, made once.
 struct MeltingStill: Equatable {
     let image: UIImage
+    /// How much of the cover's top and bottom is a thin rim the art has of its own, as a share of the width. It would
+    /// show as a faint line where the cover ends, so the colours from just inside go over it.
+    let rim: CGFloat
     /// The stripes below, and the melt between the cover and them.
     let flow: CGImage?
     let melt: CGImage?
@@ -289,8 +292,15 @@ struct MeltingStill: Equatable {
     /// shape it is shown in, as width by height: a wider or taller picture is cut to it.
     init(_ image: UIImage, clean: UIImage? = nil, aspect: CGFloat = 1) {
         self.image = image
-        let shown = image.cgImage.map { Self.cut($0, to: aspect) }
-        let plain = clean?.cgImage.map { Self.cut($0, to: aspect) }
+        let whole = image.cgImage.map { Self.cut($0, to: aspect) }
+        let share = whole.map { Self.rim(of: $0) } ?? 0
+        func inner(_ picture: CGImage) -> CGImage {
+            let rows = (CGFloat(picture.height) * share).rounded(.up)
+            return picture.cropping(to: CGRect(x: 0, y: rows, width: CGFloat(picture.width), height: CGFloat(picture.height) - 2 * rows)) ?? picture
+        }
+        rim = share / aspect
+        let shown = whole.map(inner)
+        let plain = clean?.cgImage.map { inner(Self.cut($0, to: aspect)) }
         guard let shown, let edge = ArtFlow.edge(of: plain ?? shown) else {
             (flow, melt, top, topMelt, end, isLight, readsBlack, shade) = (nil, nil, nil, nil, nil, false, false, 0.4)
             return
@@ -306,6 +316,39 @@ struct MeltingStill: Equatable {
         isLight = lights[lights.count / 10] > 0.75 && ArtFlow.light(of: picture) > 0.5
         readsBlack = isLight || ArtFlow.blackReadsBetter(on: edge)
         shade = isLight ? 0 : max(0, 1 - 0.42 / max(Double(lights[lights.count * 3 / 4]), 0.01))
+    }
+
+    /// The share of the height, at the top and at the bottom alike, taken by rows that stand out from the picture just
+    /// inside them: a highlight or a border. At most 3.5%, and nothing when the edges match.
+    private static func rim(of picture: CGImage) -> CGFloat {
+        let columns = 8, rows = 200, most = 7
+        var pixels = [UInt8](repeating: 0, count: columns * rows * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: columns, height: rows, bitsPerComponent: 8,
+                                          bytesPerRow: columns * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+            return true
+        }
+        guard drawn else { return 0 }
+        func color(_ row: Int) -> SIMD3<Float> {
+            var sum = SIMD3<Float>()
+            for column in 0..<columns {
+                let at = (row * columns + column) * 4
+                sum += SIMD3<Float>(Float(pixels[at]), Float(pixels[at + 1]), Float(pixels[at + 2]))
+            }
+            return sum / Float(columns)
+        }
+        func depth(_ row: (Int) -> Int) -> Int {
+            let inside = (color(row(most)) + color(row(most + 1)) + color(row(most + 2))) / 3
+            let odd = (0..<most).last { index in
+                let away = color(row(index)) - inside
+                return max(abs(away.x), abs(away.y), abs(away.z)) > 14
+            }
+            return odd.map { $0 + 1 } ?? 0
+        }
+        return CGFloat(max(depth { $0 }, depth { rows - 1 - $0 })) / CGFloat(rows)
     }
 
     /// The middle of a picture, in the shape it is shown in.
@@ -377,7 +420,8 @@ struct MeltingArt: View {
             let width = geometry.size.width
             let cover = width * (video == nil ? 1 : 4 / 3)
             let start = video == nil ? min(drop, max(0, geometry.size.height - cover - room)) : 0
-            let seam = start + cover
+            let rim = video == nil ? (still?.rim ?? 0) * width : 0  // covered by the colours
+            let seam = start + cover - rim
             let height = fall.map { min(geometry.size.height, seam + width * $0) } ?? geometry.size.height
             ZStack(alignment: .top) {
                 Color.paper
@@ -394,6 +438,7 @@ struct MeltingArt: View {
                         .scaledToFill()
                         .frame(width: width, height: cover)
                         .clipped()
+                        .mask { Rectangle().padding(.vertical, rim) }
                         .offset(y: start)
                 } else {
                     Image(systemName: "music.note")
@@ -407,9 +452,9 @@ struct MeltingArt: View {
             .frame(width: width, height: height, alignment: .top)
             .clipped()
             .overlay(alignment: .top) {
-                if let still, start > 0 || fall != nil {
+                if let still, start > 0 || fall != nil || rim > 0 {
                     ZStack(alignment: .bottom) {
-                        layer(still.top, width, Self.rise + start)
+                        layer(still.top, width, Self.rise + start + rim)
                         layer(still.topMelt, width, width * ArtFlow.reach)
                     }
                     .offset(y: -Self.rise)
