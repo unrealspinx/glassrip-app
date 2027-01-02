@@ -119,10 +119,13 @@ class Handler(BaseHTTPRequestHandler):
                                    "bio": "Sample Artist is an invented singer who appears only in these screenshots. " * 4})
         if path == "/album":
             title = {"White": "white", "Night": "dark", "Harbor": "photo"}.get(next((w for w in ("White", "Night", "Harbor") if w in self.path), ""), "stripes")
+            state["album"] = title
             return self.json(200, {"id": "MPREstub", "title": "Screenshot Sessions", "kind": "Album", "year": "2026",
                                    "artists": [{"name": "Sample Artist"}], "artwork": f"art/{title}", "tracks": SONGS,
                                    "released": "2026-02-13", "copyright": "\u2117 2026 Invented Records", "digitalMaster": True,
                                    "about": "Screenshot Sessions is an invented album. It has twelve songs that nobody has recorded, and a drawn cover."})
+        if path == "/album/motion" and state.get("album") == "photo":  # the one album page with animated artwork
+            return self.reply(200, "video/mp4", Path(__file__).with_name("motion.mp4").read_bytes())
         if path == "/search":
             quick = "quick=1" in self.path  # clean songs first; the explicit version of the first one follows
             time.sleep(0.2 if quick else 3)

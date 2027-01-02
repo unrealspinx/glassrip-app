@@ -102,12 +102,14 @@ struct AlbumBadgeMark: View {
     let badge: BadgeInfo
     let open: (BadgeInfo) -> Void
     @ScaledMetric(relativeTo: .caption) private var height: CGFloat = 9
+    /// The Dolby mark's lettering is light: at the height of the Lossless mark it reads as smaller than the text.
+    @ScaledMetric(relativeTo: .caption) private var atmosHeight: CGFloat = 12
 
     var body: some View {
         Button { open(badge) } label: {
             HStack(spacing: 4) {
                 if badge == .atmos {
-                    AtmosMarkView(height: height)
+                    AtmosMarkView(height: atmosHeight)
                 } else {
                     LosslessMarkView(width: height * 1.67, height: height)
                     Text(badge.title).lineLimit(1).fixedSize()

@@ -6,6 +6,10 @@ import UIKit
 enum ArtFlow {
     static let columns = 96
 
+    /// How much of a clip's top and bottom is never shown: Apple's clips can have a black row there, which would
+    /// lie across the screen as a thin line.
+    static let blackRows: CGFloat = 0.004
+
     /// The bottom or top edge of a picture, just inside the outermost rows, which can hold a border.
     static func edge(of image: CGImage, top: Bool = false) -> [SIMD3<Float>]? {
         let height = CGFloat(image.height)
@@ -31,15 +35,17 @@ enum ArtFlow {
         return evened(edge)
     }
 
-    /// The bottom or top edge of a video frame (BGRA). `part` is how much of its height is shown, around the middle.
-    static func edge(of frame: CVPixelBuffer, part: CGFloat = 1, top: Bool = false) -> [SIMD3<Float>]? {
+    /// The bottom or top edge of a video frame (BGRA). `rows` is the stretch of its height that shows.
+    static func edge(of frame: CVPixelBuffer, rows: (top: CGFloat, part: CGFloat), top: Bool = false) -> [SIMD3<Float>]? {
         CVPixelBufferLockBaseAddress(frame, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(frame) else { return nil }
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), stride = CVPixelBufferGetBytesPerRow(frame)
         guard width >= columns, height > 8 else { return nil }
         let bytes = base.assumingMemoryBound(to: UInt8.self)
-        let shown = min(height, Int(CGFloat(height) * part)), start = (height - shown) / 2
+        let start = Int((CGFloat(height) * rows.top).rounded(.up))
+        let shown = min(height - start, Int(CGFloat(height) * rows.part))
+        guard shown > 8 else { return nil }
         let first = top ? start + shown / 100 : start + shown - 1 - shown / 100 - shown / 50
         let last = first + shown / 50
         return evened((0..<columns).map { column -> SIMD3<Float> in
@@ -197,14 +203,15 @@ enum ArtFlow {
         }
     }
 
-    /// The bottom or top of a video frame (BGRA), or of the `part` of its height that is shown.
-    static func melt(_ frame: CVPixelBuffer, part: CGFloat = 1, top: Bool = false) -> CGImage? {
+    /// The bottom or top of the stretch of a video frame (BGRA) that shows.
+    static func melt(_ frame: CVPixelBuffer, rows: (top: CGFloat, part: CGFloat), top: Bool = false) -> CGImage? {
         CVPixelBufferLockBaseAddress(frame, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddress(frame) else { return nil }
         let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), stride = CVPixelBufferGetBytesPerRow(frame)
         let deep = Int(Float(width) * depth) + 3
-        let shown = min(height, Int(CGFloat(height) * part)), start = (height - shown) / 2
+        let start = Int((CGFloat(height) * rows.top).rounded(.up))
+        let shown = min(height - start, Int(CGFloat(height) * rows.part))
         guard width >= 32, shown > deep else { return nil }
         let bytes = base.assumingMemoryBound(to: UInt8.self) + (top ? start : start + shown - deep) * stride
         return melt(UnsafePointer(bytes), width: width, deep: deep, stride: stride, top: top, blueFirst: true)
@@ -412,13 +419,20 @@ struct MeltingStill: Equatable {
         await Task.detached(priority: .userInitiated) { MeltingStill(image, clean: clean, aspect: aspect) }.value
     }
 
-    /// The first frame of an animated cover, in the shape it is shown in.
-    static func frame(of video: URL, aspect: CGFloat = 0.75) async -> MeltingStill? {
+    /// The first frame of an animated cover, in the shape it is shown in. With `from`, the clip fills that height
+    /// (in widths) and its top shows.
+    static func frame(of video: URL, aspect: CGFloat = 0.75, from full: CGFloat? = nil) async -> MeltingStill? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 600, height: 800)
         guard let frame = try? await generator.image(at: .zero) else { return nil }
-        return await make(UIImage(cgImage: frame.image), aspect: aspect)
+        // Without the black rows at the top and bottom, as the video is shown.
+        var picture = cut(frame.image, to: full.map { 1 / $0 } ?? aspect)
+        let black = (CGFloat(picture.height) * ArtFlow.blackRows).rounded(.up)
+        var height = CGFloat(picture.height) - 2 * black
+        if full != nil { height = min(height, (CGFloat(picture.width) / aspect).rounded()) }
+        picture = picture.cropping(to: CGRect(x: 0, y: black, width: CGFloat(picture.width), height: height)) ?? picture
+        return await make(UIImage(cgImage: picture), aspect: aspect)
     }
 }
 
@@ -477,6 +491,9 @@ struct MeltingArt: View {
     /// Whether the flow below the cover is darkened for white text.
     var darkens = true
 
+    /// The height of an album page's animated cover, in widths. The clip is 3:4 and loses the rest from its bottom.
+    static let canvas: CGFloat = 1.1
+
     /// Just below the status bar and the Dynamic Island, so neither covers a part of a still cover.
     @MainActor static var statusBar: CGFloat {
         let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
@@ -487,7 +504,7 @@ struct MeltingArt: View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let square = video == nil || videoIsSquare
-            let cover = width * (square ? 1 : 4 / 3)
+            let cover = width * (square ? 1 : Self.canvas)
             let start = square ? min(drop, max(0, geometry.size.height - cover - room)) : 0
             let rim = video == nil ? (still?.rim ?? 0) * width : 0  // covered by the colours
             let seam = start + cover - rim
@@ -496,8 +513,8 @@ struct MeltingArt: View {
                 Color.paper
                 if let video {
                     if let end = still?.end { Image(decorative: end, scale: 1).resizable().interpolation(.high) }
-                    MotionArtworkView(url: video, isPlaying: isPlaying, flows: true, start: start, shape: square ? 1 : 4 / 3,
-                                      first: still)
+                    MotionArtworkView(url: video, isPlaying: isPlaying, flows: true, start: start, shape: square ? 1 : Self.canvas,
+                                      full: square ? 1 : 4 / 3, first: still)
                 } else if let still {
                     if height > seam {
                         layer(still.flow, width, height - seam + 1).offset(y: seam - 1)  // starts under the cover: no gap

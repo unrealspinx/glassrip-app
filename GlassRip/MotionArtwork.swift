@@ -85,11 +85,15 @@ struct MotionArtworkView: UIViewRepresentable {
     /// Where the picture starts, and its height in widths. The middle of a taller clip is shown.
     var start: CGFloat = 0
     var shape: CGFloat = 4 / 3
+    /// The height the video is filled into, in widths, when only the top `shape` of it is to show. Nil: `shape`.
+    var full: CGFloat?
     /// Its colours are shown until the first frame has been read.
     var first: MeltingStill?
 
     final class PlayerView: UIView {
         let video = AVPlayerLayer()
+        /// Holds the video and cuts off what shouldn't show of it.
+        private let crop = CALayer()
         /// Shows the video a second time, upside down below itself, and fades that out at once: the picture goes on
         /// past its edge as sharp as it is. What comes after is `melt`, then `flow`.
         private let mirror = CAReplicatorLayer()
@@ -108,6 +112,24 @@ struct MotionArtworkView: UIViewRepresentable {
         var flows = false
         var start: CGFloat = 0
         var shape: CGFloat = 4 / 3
+        var full: CGFloat = 4 / 3
+
+        /// The video's frame in `crop`: a little larger than its slot, so the black rows fall outside it.
+        private func videoFrame(width: CGFloat, height: CGFloat) -> CGRect {
+            CGRect(x: 0, y: 0, width: width, height: height).insetBy(dx: -width * ArtFlow.blackRows, dy: -height * ArtFlow.blackRows)
+        }
+
+        /// The stretch of the clip's own height that shows, as shares of it.
+        private func seen(_ clip: CGSize) -> (top: CGFloat, part: CGFloat) {
+            var top: CGFloat = 0, bottom: CGFloat = 1
+            if clip.width > 0, clip.height > 0 {
+                let filled = max(full, shape), height = max(clip.height / clip.width, filled)  // in widths
+                top = (height - filled) / 2 / height
+                bottom = top + shape / height
+            }
+            top = max(top, ArtFlow.blackRows)
+            return (top, min(bottom, 1 - ArtFlow.blackRows) - top)
+        }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -119,7 +141,9 @@ struct MotionArtworkView: UIViewRepresentable {
             flow.mask = fade
             mirrorFade.colors = [1, 1, 0.84, 0.5, 0.16, 0].map { UIColor.black.withAlphaComponent($0).cgColor }
             mirror.instanceTransform = CATransform3DMakeScale(1, -1, 1)  // around its middle, which is the video's edge
-            mirror.addSublayer(video)
+            crop.masksToBounds = true
+            crop.addSublayer(video)
+            mirror.addSublayer(crop)
             layer.addSublayer(flow)
             layer.addSublayer(melt)
             upperFade.colors = [0, 0, 0.16, 0.5, 0.84, 1, 1].map { UIColor.black.withAlphaComponent($0).cgColor }
@@ -148,7 +172,8 @@ struct MotionArtworkView: UIViewRepresentable {
                 mirror.frame = upper.bounds
                 mirror.instanceCount = 1
                 mirror.mask = nil
-                video.frame = mirror.bounds
+                crop.frame = mirror.bounds
+                video.frame = videoFrame(width: crop.bounds.width, height: crop.bounds.height)
                 flow.isHidden = true
                 melt.isHidden = true
                 topFlow.isHidden = true
@@ -162,7 +187,8 @@ struct MotionArtworkView: UIViewRepresentable {
             upper.mask = start > 0 ? upperFade : nil
             mirror.frame = CGRect(x: 0, y: cover * 2, width: width, height: cover * 2)
             mirror.instanceCount = 2
-            video.frame = CGRect(x: 0, y: 0, width: width, height: cover)
+            crop.frame = CGRect(x: 0, y: 0, width: width, height: cover)
+            video.frame = videoFrame(width: width, height: width * max(full, shape))
             mirrorFade.frame = mirror.bounds
             let part = Double(width * 0.05 / max(cover * 2, 1))
             mirrorFade.locations = [0, 0.5, 0.5 + part * 0.25, 0.5 + part * 0.5, 0.5 + part * 0.75, 0.5 + part].map { NSNumber(value: $0) }
@@ -227,12 +253,11 @@ struct MotionArtworkView: UIViewRepresentable {
             let time = output.itemTime(forHostTime: CACurrentMediaTime())
             guard output.hasNewPixelBuffer(forItemTime: time),
                   let frame = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else { return }
-            let size = item.presentationSize
-            let part = size.width > 0 && size.height > 0 ? min(1, shape * size.width / size.height) : 1  // of the clip's height
-            guard let edge = ArtFlow.edge(of: frame, part: part) else { return }
-            let top = start > 0 ? ArtFlow.edge(of: frame, part: part, top: true) : nil
-            show(ArtFlow.image(from: edge, rows: 16), ArtFlow.melt(frame, part: part),
-                 top: top.flatMap { ArtFlow.above($0, rows: 16) }, topEdge: top == nil ? nil : ArtFlow.melt(frame, part: part, top: true))
+            let rows = seen(item.presentationSize)
+            guard let edge = ArtFlow.edge(of: frame, rows: rows) else { return }
+            let top = start > 0 ? ArtFlow.edge(of: frame, rows: rows, top: true) : nil
+            show(ArtFlow.image(from: edge, rows: 16), ArtFlow.melt(frame, rows: rows),
+                 top: top.flatMap { ArtFlow.above($0, rows: 16) }, topEdge: top == nil ? nil : ArtFlow.melt(frame, rows: rows, top: true))
         }
     }
 
@@ -244,9 +269,10 @@ struct MotionArtworkView: UIViewRepresentable {
             view.setNeedsLayout()
             view.follow(view.window != nil && flows)
         }
-        if view.start != start || view.shape != shape {
+        if view.start != start || view.shape != shape || view.full != full ?? shape {
             view.start = start
             view.shape = shape
+            view.full = full ?? shape
             view.setNeedsLayout()
         }
         if view.url != url {

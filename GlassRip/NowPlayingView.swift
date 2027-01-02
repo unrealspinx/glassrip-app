@@ -104,7 +104,9 @@ struct NowPlayingView: View {
 
     private func backdrop(_ track: Track) -> some View {
         ZStack {
-            ArtworkBackdrop(url: track.artworkURL, light: isLight)
+            // Not `isLight`, which follows the panel: behind an animated cover the backdrop would still be dark when the
+            // lyrics open, and flash dark under their black text while it worked out light colours.
+            ArtworkBackdrop(url: track.artworkURL, light: backgroundMotion == nil && coverStill?.isLight == true)
             if let coverClip, shown == .artwork {
                 // The canvas in the cover's place, its colours flowing on above and below it as it plays.
                 MeltingArt(still: motionStill, video: coverClip, videoIsSquare: true, isPlaying: player.isPlaying,
@@ -210,7 +212,8 @@ struct NowPlayingView: View {
         case .lyrics:
             VStack(spacing: 12) {
                 compactHeader(track)
-                LyricsPanel(track: track, player: player, controlsHidden: hideControls, onTouch: touched).id(track.id)
+                LyricsPanel(track: track, player: player, controlsHidden: hideControls, onTouch: touched,
+                            switchSource: { await model.switchLyrics(of: track) }).id(track.id)
             }
         case .queue:
             VStack(spacing: 12) {
@@ -878,6 +881,10 @@ private struct LyricsPanel: View {
     let player: Player
     let controlsHidden: Bool
     let onTouch: () -> Void
+    /// Takes the next source's lyrics; returns what to say when it didn't.
+    let switchSource: () async -> String?
+    @State private var switching = false
+    @State private var switchNote: String?
     @State private var lines: [LyricLine] = []
     @State private var lastUserScroll = Date.distantPast
     @State private var language: LyricsLanguage?
@@ -912,6 +919,7 @@ private struct LyricsPanel: View {
         hasher.combine(translating)
         hasher.combine(showPronunciation)
         hasher.combine(translations.count)
+        hasher.combine(readings.count)
         return hasher.finalize()
     }
 
@@ -933,7 +941,7 @@ private struct LyricsPanel: View {
                                      translations: translating ? translations : [:],
                                      rightToLeft: language?.isRightToLeft == true, layoutKey: layoutKey)
                         translationStatus
-                        source("Synced lyrics", track.info.syncedLyricsSource)
+                        syncedSource
                         Color.clear.frame(height: 220)  // the last lines can also reach the top
                     } else if track.detailsPending {
                         ProgressView("Finding lyrics…")
@@ -1018,15 +1026,24 @@ private struct LyricsPanel: View {
         translatable = []
         canTranslate = false
         let texts = lines.map(\.text)
-        language = LyricsLanguage.detect(texts.joined(separator: "\n"))
-        // Each line in its own language: a Japanese song with English lines, or Hindi, Punjabi and English.
-        let perLine = LyricsLanguage.perLine(texts)
-        var found: [String: [Pronunciation.Word]] = [:]
-        for (line, code) in perLine {
-            if let spoken = LyricsLanguage(rawValue: code), spoken.hasPronunciation {
-                found[line] = Pronunciation.words(in: line, language: spoken)
+        readings = [:]
+        // Away from the main thread: telling the languages apart takes long enough to hold up the opening.
+        let began = Date.now
+        let (whole, perLine, found) = await Task.detached(priority: .userInitiated) {
+            let whole = LyricsLanguage.detect(texts.joined(separator: "\n"))
+            // Each line in its own language: a Japanese song with English lines, or Hindi, Punjabi and English.
+            let perLine = LyricsLanguage.perLine(texts)
+            var found: [String: [Pronunciation.Word]] = [:]
+            for (line, code) in perLine {
+                if let spoken = LyricsLanguage(rawValue: code), spoken.hasPronunciation {
+                    found[line] = Pronunciation.words(in: line, language: spoken)
+                }
             }
-        }
+            return (whole, perLine, found)
+        }.value
+        guard !Task.isCancelled else { return }
+        Diagnostics.log("lyrics: \(texts.count) lines read in \(Int(Date.now.timeIntervalSince(began) * 1000)) ms")
+        language = whole
         readings = found
         #if DEBUG
         if preview {
@@ -1045,7 +1062,7 @@ private struct LyricsPanel: View {
         var foreign = writtenByPeople ? [:] : perLine.filter { String($0.value.prefix(2)) != own }
         let adlibs = lines.filter { !LRCParser.isFiller($0.backgroundText) && written[LyricsTranslations.adlibKey($0)] == nil }.map(\.backgroundText)
         if writtenByPeople || !foreign.isEmpty, !adlibs.isEmpty {
-            let spoken = LyricsLanguage.perLine(texts + adlibs)
+            let spoken = await Task.detached(priority: .userInitiated) { LyricsLanguage.perLine(texts + adlibs) }.value
             for adlib in adlibs {
                 if let code = spoken[adlib], String(code.prefix(2)) != own { foreign[adlib] = code }
             }
@@ -1124,6 +1141,32 @@ private struct LyricsPanel: View {
     }
 
     @ViewBuilder
+    /// Three taps change the source, for lyrics that are timed wrong.
+    private var syncedSource: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            source("Synced lyrics", track.info.syncedLyricsSource)
+            if switching {
+                Text("Looking for other lyrics…").font(.caption).foregroundStyle(.ink.opacity(0.75))
+            } else if let switchNote {
+                Text(switchNote).font(.caption).foregroundStyle(.ink.opacity(0.75))
+            }
+        }
+        .frame(minWidth: 220, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 3) { otherSource() }
+        .accessibilityAction(named: "Try another lyrics source") { otherSource() }
+    }
+
+    private func otherSource() {
+        guard !switching else { return }
+        (switching, switchNote) = (true, nil)
+        Task {
+            switchNote = await switchSource()
+            switching = false
+            if switchNote == nil { lastUserScroll = .distantPast }  // back to the line being sung
+        }
+    }
+
     private func source(_ kind: String, _ name: String?) -> some View {
         if let name {
             Text("\(kind) from \(name)")

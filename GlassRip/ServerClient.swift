@@ -375,11 +375,30 @@ struct ServerClient {
         body["album"] = track.album
         body["duration"] = duration
         body["key"] = track.key  // JioSaavn songs keep JioSaavn's own details
+        body["skipLyrics"] = track.info.skippedLyrics
         post.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: post)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw Self.serverError(status: status, data: data) }
         return try JSONDecoder().decode(JobStatus.self, from: data)
+    }
+
+    /// POST /lyrics. The song's lyrics again, without the sources in `skipped`.
+    func lyrics(for track: Track, duration: Double?, skipping skipped: [String]) async throws -> PreparedTrack.Lyrics {
+        var post = request("lyrics", timeout: 60)
+        post.httpMethod = "POST"
+        post.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: Any] = ["title": track.title, "skipLyrics": skipped]
+        body["artists"] = track.info.artists ?? track.artist.map { [$0] }
+        body["album"] = track.album
+        body["duration"] = duration
+        body["isrc"] = track.info.isrc  // lrc.red tells recordings apart by these two
+        body["explicit"] = track.info.explicit
+        post.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: post)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Self.serverError(status: status, data: data) }
+        return try JSONDecoder().decode(PreparedTrack.Lyrics.self, from: data)
     }
 
     /// Asks the computer to prepare a link. Returns at once with its stage; ready when already cached.

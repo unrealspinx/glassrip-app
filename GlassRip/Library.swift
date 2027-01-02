@@ -22,6 +22,8 @@ struct TrackInfo: Codable, Hashable {
     var plainLyrics: String?
     var lyricsSource: String?
     var syncedLyricsSource: String?
+    /// Sources whose synced lyrics were rejected for this song (three taps on the source under the lyrics).
+    var skippedLyrics: [String]?
     /// The synced lyrics have a time for every word. Nil if the computer hasn't looked for word times yet.
     var wordSync: Bool?
     /// The lyrics' meaning as people wrote it, by language ("en-US"): an LRC with each line's own time.
@@ -36,6 +38,17 @@ struct TrackInfo: Codable, Hashable {
 }
 
 extension TrackInfo {
+    /// This song's details with another source's lyrics.
+    func with(_ lyrics: PreparedTrack.Lyrics, skipped: [String]) -> TrackInfo {
+        var info = self
+        info.syncedLyricsSource = lyrics.syncedSource
+        info.wordSync = lyrics.wordSync
+        info.translations = lyrics.translations
+        if let plain = lyrics.plain, !plain.isEmpty { (info.plainLyrics, info.lyricsSource) = (plain, lyrics.source) }
+        info.skippedLyrics = skipped
+        return info
+    }
+
     /// Tolerant decoding: a field with an unexpected type is dropped instead of failing the whole record.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +72,7 @@ extension TrackInfo {
         plainLyrics = try? c.decodeIfPresent(String.self, forKey: .plainLyrics)
         lyricsSource = try? c.decodeIfPresent(String.self, forKey: .lyricsSource)
         syncedLyricsSource = try? c.decodeIfPresent(String.self, forKey: .syncedLyricsSource)
+        skippedLyrics = try? c.decodeIfPresent([String].self, forKey: .skippedLyrics)
         wordSync = try? c.decodeIfPresent(Bool.self, forKey: .wordSync)
         translations = try? c.decodeIfPresent([String: String].self, forKey: .translations)
         instrumental = try? c.decodeIfPresent(Bool.self, forKey: .instrumental)
@@ -324,6 +338,7 @@ enum Library {
         info.audioSourceURL = old.audioSourceURL
         info.audioQuality = old.audioQuality  // describes the file on this iPhone, which Update Details doesn't change
         info.trackKey = old.trackKey
+        info.skippedLyrics = old.skippedLyrics
         info.dateAdded = old.dateAdded
         info.detailsChecked = old.detailsChecked  // set by markDetailsChecked once animated artwork is settled
         if (new.plainLyrics ?? "").isEmpty, old.lyricsSource != "SpotDL" {
@@ -331,6 +346,13 @@ enum Library {
             info.lyricsSource = old.lyricsSource
         }
         return info
+    }
+
+    /// Puts another source's lyrics in place of a saved song's, whatever the old ones had: it was asked for.
+    static func switchLyrics(_ audio: URL, to lyrics: PreparedTrack.Lyrics, skipped: [String]) throws {
+        guard exists(audio), let synced = lyrics.synced else { return }
+        try Data(synced.utf8).write(to: lrcURL(for: audio), options: .atomic)
+        try write(track(for: audio).info.with(lyrics, skipped: skipped), for: audio)
     }
 
     /// Records that the computer has looked up everything it can for this song (see `Track.needsDetails`).

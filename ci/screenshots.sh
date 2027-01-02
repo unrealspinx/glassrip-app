@@ -45,6 +45,17 @@ if [ "${ONLY:-}" = settings ]; then
   shot 13c-sources-large-text -previewSources YES
   exit 0
 fi
+# An album page and the player with an animated cover. The clip has a black row at its top and bottom, as some of
+# Apple's do: neither may show. The still page comes first, before the clip is cached for the album.
+if [ "${ONLY:-}" = album ]; then
+  shot 66-album-still -previewPage "Color Field"
+  shot 66b-album-canvas -previewPage "Harbor Lights"
+  shot 66c-album-canvas-pulled -previewPage "Harbor Lights" -previewPulled YES
+  shot 66d-album-canvas-end -previewPage "Harbor Lights" -previewScrollEnd YES
+  shot 67-player-motion -previewPlayName "$(song "Paper Boats")" -previewPlayer artwork
+  shot 67b-player-motion-lyrics -previewPlayName "$(song "Paper Boats")" -previewPlayer lyrics -previewControls shown
+  exit 0
+fi
 # The Dolby Atmos check in Sources with its list, and an album's badges.
 if [ "${ONLY:-}" = atmos ]; then
   shot 60-sources -previewSources YES

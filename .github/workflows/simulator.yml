@@ -9,7 +9,7 @@ on:
         options: [macos-26, macos-26-intel]
         default: macos-26
       only:
-        description: "stream, settings, night, playlists or lyrics: only those screens"
+        description: "stream, settings, night, playlists, lyrics or album: only those screens"
         type: string
         default: ""
 

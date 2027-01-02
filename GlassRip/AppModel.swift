@@ -1325,6 +1325,43 @@ final class AppModel {
         }
     }
 
+    /// Three taps on the source under the lyrics: this song takes the next source's synced lyrics and keeps to
+    /// it. After the last one it starts over with the first. Returns what to say when nothing changed.
+    func switchLyrics(of track: Track) async -> String? {
+        guard let current = track.info.syncedLyricsSource else { return "These lyrics don't name a source." }
+        guard let client = await route.settled() else { return "Set your computer's address first." }
+        do {
+            let duration = track.info.duration ?? (player.isCurrent(track) && player.duration > 0 ? player.duration : nil)
+            var skipped = (track.info.skippedLyrics ?? []) + [current]
+            var found = try await client.lyrics(for: track, duration: duration, skipping: skipped)
+            if (found.synced ?? "").isEmpty {  // no source is left
+                skipped = []
+                found = try await client.lyrics(for: track, duration: duration, skipping: skipped)
+            }
+            guard let synced = found.synced, found.syncedSource != current, LRCParser.fits(synced, duration: duration) else {
+                return "No other source has synced lyrics for this song."
+            }
+            if let key = track.key, savingItem(forKey: key) != nil {  // still streaming: kept beside the stream
+                let url = try Library.incompleteFolder(for: key).appending(path: "lyrics.lrc")
+                try Data(synced.utf8).write(to: url, options: .atomic)
+                changeStream(key) { item in
+                    item.track.info = item.track.info.with(found, skipped: skipped)
+                    item.track.lrcURL = url
+                    item.syncedLyrics = synced
+                }
+                index()
+            } else {
+                try Library.switchLyrics(track.audioURL, to: found, skipped: skipped)
+                reload()
+            }
+            return nil
+        } catch let error as ServerError where error.code == "not_found" {
+            return "Restart GlassRip on your computer to use this."
+        } catch {
+            return ServerClient.describe(error).message
+        }
+    }
+
     /// Gives a streaming song new details, lyrics and artwork, and shows them.
     private func applyDetails(_ new: TrackInfo, synced: String?, artwork: (data: Data, ext: String)?, to track: Track, key: String) throws {
         let folder = try Library.incompleteFolder(for: key)

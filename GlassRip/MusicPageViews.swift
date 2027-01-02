@@ -425,14 +425,14 @@ struct AlbumView: View {
 
     // MARK: Parts
 
-    /// The cover from edge to edge, 1:1, or the animated one, 3:4, flows down behind the songs.
+    /// The cover from edge to edge, 1:1, or the animated one, 1:1.1, flows down behind the songs.
     private var still: MeltingStill? { motion == nil ? art : (motionStill ?? art) }
 
     /// As in Apple Music: the cover fills the top, then the title and artist centered over its fade, Play and
     /// Shuffle, and the description.
     private func header(_ shown: [PageSong]) -> some View {
         VStack(spacing: 0) {
-            Color.clear.aspectRatio(motion == nil ? 1 : 0.75, contentMode: .fit)  // the art lies behind the page
+            Color.clear.aspectRatio(motion == nil ? 1 : 1 / MeltingArt.canvas, contentMode: .fit)  // the art lies behind the page
                 .padding(.top, motion == nil ? MeltingArt.statusBar : 0)
             VStack(spacing: 2) {
                 titleText
@@ -747,7 +747,7 @@ struct AlbumView: View {
                   !Task.isCancelled,
                   (try? clip.write(to: file, options: .atomic)) != nil else { return }
         }
-        let frame = await MeltingStill.frame(of: file)
+        let frame = await MeltingStill.frame(of: file, aspect: 1 / MeltingArt.canvas, from: 4 / 3)
         guard !Task.isCancelled else { return }
         motionStill = frame
         withAnimation(.smooth(duration: 0.5)) { motion = file }
