@@ -358,8 +358,8 @@ struct ServerClient {
             body["audio"] = (wanted != nil && chosen == .aac ? .opus : chosen).rawValue
         }
         let copy = wanted ?? LosslessPolicy.copy(for: TrackID.key(for: link))
-        if copy == .atmos || (copy == nil && AudioQuality.wantsAtmos) { body["atmos"] = true }
-        if copy == .lossless || copy == .atmos, LosslessPolicy.allowedNow {
+        if copy == .atmos || copy == nil, LosslessPolicy.atmosAllowedNow { body["atmos"] = true }
+        if (copy == .lossless && LosslessPolicy.allowedNow) || (copy == .atmos && LosslessPolicy.atmosAllowedNow) {
             // The music folder's file, if one matches, or a source's. For Dolby Atmos too: sources are only asked with it.
             body["lossless"] = true
             if patient { body["wait"] = true }

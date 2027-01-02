@@ -971,6 +971,7 @@ private struct LyricsPanel: View {
         translations = written  // the lyrics may have been replaced
         translationNote = nil
         queue = []
+        translatable = []
         canTranslate = false
         let texts = lines.map(\.text)
         language = LyricsLanguage.detect(texts.joined(separator: "\n"))
@@ -994,16 +995,23 @@ private struct LyricsPanel: View {
         if writtenByPeople {
             canTranslate = true
             translationReady = true
-            return
         }
         let own = LyricsTranslations.target.languageCode?.identifier
-        let foreign = perLine.filter { String($0.value.prefix(2)) != own }  // lines already in the phone's language stay
+        // Lines already in the phone's language stay. People often leave the adlibs out: the iPhone adds those.
+        var foreign = writtenByPeople ? [:] : perLine.filter { String($0.value.prefix(2)) != own }
+        let adlibs = lines.filter { !LRCParser.isFiller($0.backgroundText) && written[LyricsTranslations.adlibKey($0)] == nil }.map(\.backgroundText)
+        if writtenByPeople || !foreign.isEmpty, !adlibs.isEmpty {
+            let spoken = LyricsLanguage.perLine(texts + adlibs)
+            for adlib in adlibs {
+                if let code = spoken[adlib], String(code.prefix(2)) != own { foreign[adlib] = code }
+            }
+        }
         var supported: [String] = [], missing: [String] = [], unsupported: [String] = []
         for code in Set(foreign.values).sorted() {
             let availability = await LyricsTranslations.availability(of: code)
             if !availability.supported {
                 unsupported.append(code)
-            } else {
+            } else if availability.installed || !writtenByPeople {  // no download only for adlibs
                 supported.append(code)
                 if !availability.installed { missing.append(code) }
             }
@@ -1014,13 +1022,13 @@ private struct LyricsPanel: View {
         translatable = supported.sorted { counts[$0, default: 0] > counts[$1, default: 0] }
         untranslatable = unsupported
         missingPacks = missing
-        canTranslate = !supported.isEmpty
+        canTranslate = writtenByPeople || !supported.isEmpty
         translationReady = missing.isEmpty
         if showTranslation { startTranslation() }
     }
 
     private func startTranslation() {
-        guard canTranslate, translationReady, translations.isEmpty, queue.isEmpty else { return }
+        guard canTranslate, translationReady, translations.isEmpty || writtenByPeople, !translatable.isEmpty, queue.isEmpty else { return }
         if let cached = LyricsTranslations.cached(LyricsTranslations.key(lyricsVersion)) {
             translations = cached
             return
@@ -1043,7 +1051,7 @@ private struct LyricsPanel: View {
     /// Translates the lines of the first language in the queue, then starts the next language's session.
     private func translate(with session: TranslationSession) async {
         guard let code = queue.first else { return }
-        let texts = Array(Set(lines.map(\.text).filter { !$0.isEmpty && lineLanguages[$0] == code }))
+        let texts = Array(Set(lines.flatMap { [$0.text, $0.backgroundText] }.filter { !$0.isEmpty && lineLanguages[$0] == code }))
         let requests = texts.map { line in
             // Sung short forms ("pa'", "to'") written out, or the phone takes them for other words.
             TranslationSession.Request(sourceText: code.hasPrefix("es") ? SpanishSlang.written(line) : line, clientIdentifier: line)
@@ -1051,9 +1059,13 @@ private struct LyricsPanel: View {
         do {
             var found: [String: String] = [:]
             for response in try await session.translations(from: requests) {
-                if let id = response.clientIdentifier, response.targetText != id { found[id] = response.targetText }
+                if let id = response.clientIdentifier, response.targetText.caseInsensitiveCompare(id) != .orderedSame { found[id] = response.targetText }
             }
             translations.merge(found) { _, new in new }
+        } catch where writtenByPeople {  // only the adlibs are missing
+            Diagnostics.log("adlib translation failed (\(code)): \(error)")
+            queue = []
+            return
         } catch {
             translationNote = "Couldn't translate the lines in \(LyricsTranslations.names([code])). If a download was cancelled, turn Show Translation off and on to try again."
             Diagnostics.log("lyrics translation failed (\(code)): \(error)")
@@ -1146,6 +1158,8 @@ private struct SyncedLyrics: View {
         let phase: LyricLineView.Phase = distance == 0 ? .current : line.id < (index ?? -1) ? .past : .upcoming
         return LyricLineView(line: line, phase: phase, dimmed: dimmed(distance), words: readings?[line.text],
                              translation: translations[LyricsTranslations.lineKey(line)] ?? translations[line.text],
+                             adlibTranslation: line.backgroundText.isEmpty ? nil
+                                 : translations[LyricsTranslations.adlibKey(line)] ?? translations[line.backgroundText],
                              rightToLeft: rightToLeft, player: player)
             .blur(radius: blur(distance))
             .contentShape(Rectangle())

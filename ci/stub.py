@@ -111,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "artists": [{"name": "Sample Artist"}], "artwork": f"art/{title}", "tracks": SONGS,
                                    "released": "2026-02-13", "copyright": "\u2117 2026 Invented Records", "digitalMaster": True,
                                    "about": "Screenshot Sessions is an invented album. It has twelve songs that nobody has recorded, and a drawn cover."})
+        if path == "/search":
+            return self.json(200, {"source": "youtube-music", "results": SONGS})
         if path == "/radio":
             return self.json(200, {"results": list(LISTED.values())[3:]})
         if path == "/import":

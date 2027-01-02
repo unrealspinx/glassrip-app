@@ -224,6 +224,17 @@ check(small[0].text == "I know I'm the delicious one" && small[0].words.map(\.te
 check(small[1].text == "you know I do", "capital I without word times: \(small[1].text)")
 check(LRCParser.display(LRCParser.parse("[00:01.00]Tu i ja"))[0].text == "Tu i ja", "i is a word in Polish")
 
+// A translation lights up at the pace of the singing: half of its letters when half of the line's are sung.
+let paced = LRCParser.translated("one two", following: [LyricWord(text: "abc ", start: 1, end: 2), LyricWord(text: "def", start: 5, end: 6)])
+check(paced.map(\.text) == ["one ", "two "] && close(paced[0].start, 1) && close(paced[0].end, 2)
+      && close(paced[1].start, 5) && close(paced[1].end, 6), "translation keeps the pause: \(paced)")
+let uneven = LRCParser.translated("a bbb", following: [LyricWord(text: "xy", start: 0, end: 2)])
+check(close(uneven[0].end, 0.5) && close(uneven[1].start, 0.5) && close(uneven[1].end, 2), "translation by letters: \(uneven)")
+check(LRCParser.translated("夜の 空", following: paced).map(\.text) == ["夜", "の ", "空 "], "a translation without spaces, letter by letter")
+check(LRCParser.translated("one", following: []).isEmpty && LRCParser.translated(" ", following: paced).isEmpty, "nothing to follow or to show")
+check(["Yeah", "Oh, oh", "Brr", "Ey, yeah", "", "Skrrt", "¡Wuh!"].allSatisfy(LRCParser.isFiller), "adlibs that are only sounds")
+check(!["¿Me sigue'?", "Ya", "No", "Yeah, mami", "A"].contains(where: LRCParser.isFiller), "adlibs with words")
+
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")
     exit(1)

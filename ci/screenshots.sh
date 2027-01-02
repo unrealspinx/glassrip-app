@@ -45,6 +45,20 @@ if [ "${ONLY:-}" = settings ]; then
   shot 13c-sources-large-text -previewSources YES
   exit 0
 fi
+# Translations that light up with the singing, then the quality settings, the search and an artist's name.
+lyrics_shots() {
+  launch -previewPlayName "$(song "Barco de Papel")" -previewPlayer lyrics -lyricsTranslation YES -previewControls shown; sleep 5
+  for n in 1 2 3 4 5 6; do snap "40-translation-$n"; sleep 0.6; done
+  launch -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewKoreanLyrics YES -lyricsTranslation YES -lyricsPronunciation YES; sleep 5
+  for n in 1 2 3; do snap "41-korean-$n"; sleep 0.8; done
+  shot 42-audio-quality -previewPlayName "$(song "Color Field")" -previewPlayer artwork -previewAudioQuality YES
+  shot 43-search -previewQuery "sample"
+  shot 44-artist -previewPage artist
+  xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
+  shot 45-translation-large-text -previewPlayName "$(song "Barco de Papel")" -previewPlayer lyrics -lyricsTranslation YES -previewControls shown
+  xcrun simctl ui "$DEVICE" content_size large
+}
+if [ "${ONLY:-}" = lyrics ]; then lyrics_shots; ls "$OUT"; exit 0; fi
 # The player's menu, the round buttons, the restart button's two ends, and ListenBrainz from the token to a counted song.
 night_shots() {
   local LB="-listenBrainzAddress http://127.0.0.1:$PORT"
@@ -164,6 +178,7 @@ launch -previewRestart YES; sleep 3; snap 15-restarting; sleep 6; snap 15b-resta
 shot 16-library -previewTab library
 night_shots
 playlist_shots
+lyrics_shots
 # Lyrics keep the song's time at any speed: the app logs the song's clock against the wall clock.
 rm -f "$LOG"
 launch -previewPlayName "$(song "Color Field")" -previewPlayer lyrics -previewClock 0.8; sleep 14; snap 17-lyrics-slowed

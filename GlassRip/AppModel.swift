@@ -863,10 +863,15 @@ final class AppModel {
         return true
     }
 
-    /// Dolby Atmos may come from the computer's music folder, which any network may use.
+    /// Says so when Settings doesn't allow this copy on the network in use.
     private func allows(_ copy: LosslessPolicy.Copy) -> Bool {
-        guard copy == .lossless, !LosslessPolicy.allowedNow else { return true }
-        copyNotice = Notice(kind: .error, message: "Lossless isn't allowed on the network this iPhone is on. Change it in Audio Quality Settings.")
+        let allowed = switch copy {
+        case .lossless: LosslessPolicy.allowedNow
+        case .atmos: LosslessPolicy.atmosAllowedNow
+        case .ordinary: true
+        }
+        guard !allowed else { return true }
+        copyNotice = Notice(kind: .error, message: "\(copy == .atmos ? "Dolby Atmos" : "Lossless") isn't allowed on the network this iPhone is on. Change it in Audio Quality Settings.")
         return false
     }
 

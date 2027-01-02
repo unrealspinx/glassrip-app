@@ -40,10 +40,6 @@ struct AudioQuality: Codable, Hashable {
     var origin: String?
     var originSeconds: Double?
 
-    /// The Dolby Atmos switch in Audio Quality, on unless turned off.
-    static let atmosKey = "dolbyAtmos"
-    static var wantsAtmos: Bool { UserDefaults.standard.object(forKey: atmosKey) as? Bool ?? true }
-
     /// The badge to show: only for audio measured as lossless.
     var losslessBadge: String? {
         switch classification {

@@ -6,6 +6,8 @@ import Network
 /// because lossless files are several times larger.
 enum LosslessPolicy {
     static let storageKey = "losslessNetwork"
+    /// The networks Dolby Atmos may use, chosen apart from Lossless.
+    static let atmosStorageKey = "atmosNetwork"
     /// Which lossless format to ask the computer for: `automatic`, or a name from its `losslessCodecs`.
     static let codecKey = "losslessCodec"
     static let automatic = "automatic"
@@ -29,7 +31,7 @@ enum LosslessPolicy {
     }
 
     /// The copy chosen for this song in its ··· menu, remembered for each song. Nil for a song never chosen for,
-    /// which follows the Dolby Atmos setting in Audio Quality.
+    /// which follows the Dolby Atmos setting.
     static func copy(for key: String?) -> Copy? {
         guard let key else { return nil }
         return Copy.allCases.first { UserDefaults.standard.stringArray(forKey: $0.listKey)?.contains(key) == true }
@@ -72,6 +74,11 @@ enum LosslessPolicy {
     /// Starts watching the network at launch, so the first song already knows which one it is on.
     static func start() {
         _ = monitor
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: atmosStorageKey) == nil else { return }
+        // Before 1.7.5 (41) Dolby Atmos was only on or off: on now starts with the networks chosen for Lossless.
+        let wasOn = defaults.object(forKey: "dolbyAtmos") as? Bool ?? true
+        defaults.set((wasOn ? (mode == .off ? .wifi : mode) : Mode.off).rawValue, forKey: atmosStorageKey)
     }
 
     /// Why a playlist's switch to Lossless waits, when it does.
@@ -84,8 +91,15 @@ enum LosslessPolicy {
         Mode(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .wifi
     }
 
-    /// Whether the current setting allows lossless on the network in use right now.
-    static var allowedNow: Bool {
+    static var atmosMode: Mode {
+        Mode(rawValue: UserDefaults.standard.string(forKey: atmosStorageKey) ?? "") ?? .wifi
+    }
+
+    /// Whether the settings allow lossless, and Dolby Atmos, on the network in use right now.
+    static var allowedNow: Bool { allows(mode) }
+    static var atmosAllowedNow: Bool { allows(atmosMode) }
+
+    private static func allows(_ mode: Mode) -> Bool {
         let path = monitor.currentPath
         guard path.status == .satisfied else { return false }
         let wifi = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)

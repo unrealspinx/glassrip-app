@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("blurAnimatedCover") private var blurAnimatedCover = true
     @AppStorage("darkenPlayer") private var darkenPlayer = true
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
+    @AppStorage(LosslessPolicy.atmosStorageKey) private var atmos = LosslessPolicy.Mode.wifi.rawValue
     @AppStorage(StreamFormat.storageKey) private var format = StreamFormat.opus.rawValue
     @State private var scanning = false
     /// Scanned here: asked about once the camera has closed.
@@ -115,10 +116,15 @@ struct SettingsView: View {
                             Text(mode.title).tag(mode.rawValue)
                         }
                     }
+                    Picker("Dolby Atmos", selection: $atmos) {
+                        ForEach(LosslessPolicy.Mode.allCases) { mode in
+                            Text(mode.title).tag(mode.rawValue)
+                        }
+                    }
                 } header: {
-                    Text("Lossless")
+                    Text("Lossless and Dolby Atmos")
                 } footer: {
-                    Text("Songs play in the format below unless you turn on Lossless in a song's ··· menu while it plays. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger, so choose which networks may use it.")
+                    Text("Songs play in the format below unless you turn on Lossless in a song's ··· menu while it plays. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger and Dolby Atmos is larger too, so choose which networks may use each.")
                 }
 
                 Section {

@@ -145,6 +145,26 @@ def lyrics():
     return "\n".join(out)
 
 
+SPANISH = [("Llevo un barco de papel", "I carry a paper boat"), ("por la calle del molino,", "down the street of the mill,"),
+           ("y la lluvia va despacio cantando conmigo", "and the rain goes slowly, singing along with me"), ("Azul, azul la ventana (¿me oyes cantar?)", "Blue, blue is the window (can you hear me sing?)")]
+
+
+def spanish():
+    """Invented Spanish lines with word times, and their translation with the lines' times."""
+    song, meaning, at = [], [], 1.0
+    stamp = lambda t: f"{int(t // 60):02d}:{t % 60:06.3f}"
+    for _ in range(6):
+        for text, english in SPANISH:
+            t, line = at, f"[{stamp(at)}]"
+            for word in text.split():
+                line += f"<{stamp(t)}>{word} "
+                t += .7
+            song.append(line.rstrip() + f"<{stamp(t)}>")
+            meaning.append(f"[{stamp(at)}]{english}")
+            at = t + .3
+    return "\n".join(song), "\n".join(meaning)
+
+
 def main():
     docs = Path(sys.argv[1])
     docs.mkdir(parents=True, exist_ok=True)
@@ -156,16 +176,19 @@ def main():
         w.writeframes(second * 120)
     made = covers(tmp)
     for title, cover, clip in (("Harbor Lights", "photo", False), ("Night Shift", "dark", False), ("White Room", "white", False),
-                               ("Moving Tide", "stripes", True), ("Color Field", "stripes", False), ("Pink Crest", "pale", False)):
+                               ("Moving Tide", "stripes", True), ("Color Field", "stripes", False), ("Pink Crest", "pale", False),
+                               ("Barco de Papel", "photo", True)):
         audio = docs / f"Sample Artist - {title}.m4a"
         subprocess.run(["afconvert", "-f", "m4af", "-d", "aac", str(wav), str(audio)], check=True)
         Path(f"{audio}.jpg").write_bytes(made[cover].read_bytes())
-        Path(f"{audio}.lrc").write_text(lyrics(), encoding="utf-8")
+        text, meaning = spanish() if title == "Barco de Papel" else (lyrics(), None)
+        Path(f"{audio}.lrc").write_text(text, encoding="utf-8")
         if clip:
             Path(f"{audio}.motion.mp4").write_bytes(Path(__file__).with_name("motion.mp4").read_bytes())
         Path(f"{audio}.json").write_text(json.dumps({
             "title": title, "artists": ["Sample Artist"], "album": "Screenshot Sessions", "albumArtist": "Sample Artist",
-            "duration": 120, "explicit": cover == "white", "syncedLyricsSource": "lrc.red", "wordSync": True}), encoding="utf-8")
+            "duration": 120, "explicit": cover == "white", "syncedLyricsSource": "lrc.red", "wordSync": True,
+            **({"translations": {"en": meaning}} if meaning else {})}), encoding="utf-8")
         time.sleep(1.1)  # the newest comes first in the library
 
 

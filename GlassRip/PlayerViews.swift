@@ -505,8 +505,9 @@ struct AudioQualityCard: View {
     }
 }
 
-/// The audio quality settings, opened from the quality card: which networks may use lossless, in a list that
-/// folds open, and the lossless format. Half the screen, on Liquid Glass. Settings has the network choice too.
+/// The audio quality settings, opened from the quality card: which networks may use lossless and Dolby
+/// Atmos, in lists that fold open, and the lossless format. Half the screen, on Liquid Glass. Settings has the
+/// network choices too.
 struct AudioQualitySettingsView: View {
     /// The lossless formats the computer says it can send (its /health `losslessCodecs`).
     let codecs: [String]
@@ -514,40 +515,15 @@ struct AudioQualitySettingsView: View {
     var quality: AudioQuality?
     @AppStorage(LosslessPolicy.storageKey) private var lossless = LosslessPolicy.Mode.wifi.rawValue
     @AppStorage(LosslessPolicy.codecKey) private var codec = LosslessPolicy.automatic
-    @AppStorage(AudioQuality.atmosKey) private var atmos = true
-    @State private var choosing = false
+    @AppStorage(LosslessPolicy.atmosStorageKey) private var atmos = LosslessPolicy.Mode.wifi.rawValue
     @Environment(\.dismiss) private var dismiss
-
-    private var mode: LosslessPolicy.Mode { LosslessPolicy.Mode(rawValue: lossless) ?? .wifi }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    DisclosureGroup(isExpanded: $choosing.animation(.smooth)) {
-                        ForEach(LosslessPolicy.Mode.allCases) { option in
-                            Button {
-                                lossless = option.rawValue
-                                withAnimation(.smooth) { choosing = false }
-                            } label: {
-                                HStack {
-                                    Text(option.title).foregroundStyle(.white)
-                                    Spacer()
-                                    if option == mode {
-                                        Image(systemName: "checkmark")
-                                            .fontWeight(.semibold)
-                                            .foregroundStyle(Color.accentColor)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(option == mode ? .isSelected : [])
-                        }
-                    } label: {
-                        LabeledContent("Use Lossless on", value: mode.title)
-                    }
-                    Toggle("Dolby Atmos", isOn: $atmos)
+                    NetworkChoice(title: "Use Lossless on", choice: $lossless)
+                    NetworkChoice(title: "Use Dolby Atmos on", choice: $atmos)
                     if codecs.count > 1 {
                         Picker("Format", selection: $codec) {
                             Text("Automatic").tag(LosslessPolicy.automatic)
@@ -566,7 +542,7 @@ struct AudioQualitySettingsView: View {
                         }
                     }
                 } footer: {
-                    Text("Turn on Lossless for a song in its ··· menu. It's about five times larger. Dolby Atmos plays whenever your computer has it, without the equalizer.")
+                    Text("Turn on Lossless for a song in its ··· menu. It's about five times larger. Dolby Atmos plays on the networks chosen here when your computer has it, without the equalizer.")
                 }
                 .listRowBackground(Color.white.opacity(0.08))
             }
@@ -579,6 +555,41 @@ struct AudioQualitySettingsView: View {
         }
         .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// The networks something may use, as a row that folds open.
+private struct NetworkChoice: View {
+    let title: String
+    @Binding var choice: String
+    @State private var choosing = false
+
+    private var mode: LosslessPolicy.Mode { LosslessPolicy.Mode(rawValue: choice) ?? .wifi }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $choosing.animation(.smooth)) {
+            ForEach(LosslessPolicy.Mode.allCases) { option in
+                Button {
+                    choice = option.rawValue
+                    withAnimation(.smooth) { choosing = false }
+                } label: {
+                    HStack {
+                        Text(option.title).foregroundStyle(.white)
+                        Spacer()
+                        if option == mode {
+                            Image(systemName: "checkmark")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(option == mode ? .isSelected : [])
+            }
+        } label: {
+            LabeledContent(title, value: mode.title)
+        }
     }
 }
 

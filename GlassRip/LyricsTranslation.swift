@@ -12,6 +12,7 @@ struct LyricLineView: View {
     let dimmed: Double
     let words: [Pronunciation.Word]?   // set only while pronunciation is shown
     let translation: String?
+    let adlibTranslation: String?
     let rightToLeft: Bool
     let player: Player
 
@@ -37,11 +38,10 @@ struct LyricLineView: View {
             .frame(maxWidth: .infinity, alignment: rightToLeft != line.otherVoice ? .trailing : .leading)
             .opacity(lyricOpacity)
             if let translation {
-                Text(translation)
-                    .font(.title2.weight(.semibold))
-                    .multilineTextAlignment(line.otherVoice ? .trailing : .leading)
-                    .opacity(phase == .current ? 0.55 : dimmed)
-                    .frame(maxWidth: .infinity, alignment: line.otherVoice ? .trailing : .leading)
+                translated(translation, following: line.words).font(.title2.weight(.semibold))
+            }
+            if let adlibTranslation {  // smaller, as the adlib is under its line
+                translated(adlibTranslation, following: line.background).font(.headline).opacity(0.85)
             }
         }
         .foregroundStyle(.ink)
@@ -49,9 +49,26 @@ struct LyricLineView: View {
         .accessibilityLabel(spokenText)
     }
 
+    /// Fills in at the pace of the words it translates, a little softer. Without word times it is just text.
+    private func translated(_ text: String, following words: [LyricWord]) -> some View {
+        let timed = LRCParser.translated(text, following: words)
+        return Group {
+            if timed.isEmpty {
+                Text(text).opacity(phase == .current ? 0.55 : dimmed)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: phase != .current || !player.isPlaying)) { _ in
+                    flow(timed, gap: adlibGap, at: time, rightToLeft: LyricsTranslations.isRightToLeft)
+                }
+                .opacity(phase == .current ? 0.85 : lyricOpacity)
+            }
+        }
+        .multilineTextAlignment(line.otherVoice ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: line.otherVoice ? .trailing : .leading)
+    }
+
     private var spokenText: String {
         let parts: [String?] = [line.text.isEmpty ? "Music" : line.text,
-                                line.backgroundText.isEmpty ? nil : line.backgroundText, translation]
+                                line.backgroundText.isEmpty ? nil : line.backgroundText, translation, adlibTranslation]
         return parts.compactMap { $0 }.joined(separator: ". ")
     }
 
@@ -113,13 +130,14 @@ struct LyricLineView: View {
 
     /// The layout puts the room between words itself. A space at the end of a text isn't always drawn: on lines
     /// that end at the right it stuck words together.
-    private func flow(_ words: [LyricWord], gap: CGFloat, at time: Double?) -> some View {
+    private func flow(_ words: [LyricWord], gap: CGFloat, at time: Double?, rightToLeft: Bool? = nil) -> some View {
         WordFlow(spacing: 0, lineSpacing: 0, trailing: line.otherVoice) {
             ForEach(Array(LRCParser.wrapGroups(words).enumerated()), id: \.offset) { _, group in
                 let endsWord = group.last?.text.hasSuffix(" ") == true
                 HStack(spacing: 0) {
                     ForEach(Array(group.enumerated()), id: \.offset) { _, word in
-                        text(word.text.trimmingCharacters(in: .whitespaces), fill: fill(at: time, word.start, word.end))
+                        text(word.text.trimmingCharacters(in: .whitespaces), fill: fill(at: time, word.start, word.end),
+                             rightToLeft: rightToLeft)
                     }
                 }
                 .lineLimit(group.count > 1 ? 1 : nil)  // syllables wider than the row get smaller instead of breaking
@@ -136,9 +154,9 @@ struct LyricLineView: View {
         return time <= start ? 0 : (time - start) / (end - start)
     }
 
-    private func text(_ text: String, fill: Double) -> some View {
+    private func text(_ text: String, fill: Double, rightToLeft: Bool? = nil) -> some View {
         Text(text).foregroundStyle(Self.gradient(fill: fill, softness: min(0.5, 1.2 / Double(max(text.count, 1))),
-                                                 rightToLeft: rightToLeft))
+                                                 rightToLeft: rightToLeft ?? self.rightToLeft))
     }
 
     /// White up to the point being sung, fading over about one letter to the brightness of the words to come.
@@ -294,6 +312,7 @@ enum LyricsTranslations {
     private static var cache: [String: [String: String]] = [:]
 
     static var target: Locale.Language { Locale.current.language }
+    static var isRightToLeft: Bool { target.characterDirection == .rightToLeft }
 
     static func key(_ lyricsVersion: String) -> String {
         "\(lyricsVersion)|\(target.minimalIdentifier)"
@@ -303,6 +322,8 @@ enum LyricsTranslations {
 
     /// A line's own key: two lines with the same words can have different parts of a sentence's meaning.
     static func lineKey(_ line: LyricLine) -> String { "\(Int((line.time * 1000).rounded()))\u{1}\(line.text)" }
+
+    static func adlibKey(_ line: LyricLine) -> String { lineKey(line) + "\u{1}adlib" }
 
     /// The translation that came with the lyrics, when there is one in the phone's language: each line's text and
     /// its meaning, matched by the lines' times. A line shown in two parts has its meaning under the last one.
@@ -318,10 +339,17 @@ enum LyricsTranslations {
         var found: [String: String] = [:]
         for line in lines where !line.text.isEmpty {
             guard var meaning = meanings[Int((line.time * 1000).rounded())] else { continue }
-            if !line.backgroundText.isEmpty {  // its brackets are shown apart, untranslated
+            if !line.backgroundText.isEmpty {  // its brackets are shown apart, as the adlib's own meaning
+                let adlib = meaning.matches(of: #/\(([^)]*)\)/#).map { LRCParser.capitalized($0.output.1.trimmingCharacters(in: .whitespaces)) }
+                    .joined(separator: " ")
                 let main = meaning.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression)
                     .trimmingCharacters(in: .whitespaces)
-                if main.contains(where: \.isLetter) { meaning = main }
+                if main.contains(where: \.isLetter) {
+                    meaning = main
+                    if adlib.contains(where: \.isLetter), adlib.caseInsensitiveCompare(line.backgroundText) != .orderedSame {
+                        found[adlibKey(line)] = adlib
+                    }
+                }
             }
             if !meaning.isEmpty, meaning.caseInsensitiveCompare(line.text) != .orderedSame { found[lineKey(line)] = meaning }
         }

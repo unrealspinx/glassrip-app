@@ -463,15 +463,7 @@ enum LRCParser {
     /// The start and end of each part of the same line split differently, as the pronunciations are.
     /// Nil if the letters aren't the same.
     static func times(of parts: [String], in words: [LyricWord]) -> [(start: TimeInterval, end: TimeInterval)]? {
-        var letters: [(character: Character, start: TimeInterval, end: TimeInterval)] = []
-        for word in words {
-            let characters = word.text.filter { !$0.isWhitespace }
-            let share = (word.end - word.start) / Double(max(characters.count, 1))
-            for (index, character) in characters.enumerated() {
-                letters.append((character: character, start: word.start + share * Double(index),
-                                end: word.start + share * Double(index + 1)))
-            }
-        }
+        let letters = letterTimes(of: words)
         var result: [(start: TimeInterval, end: TimeInterval)] = []
         var at = 0
         for part in parts {
@@ -482,6 +474,47 @@ enum LRCParser {
             at += characters.count
         }
         return at == letters.count ? result : nil
+    }
+
+    /// Times for a translation's words: each lights up when the same share of the sung line has been sung. The two
+    /// languages can order their words differently, so this follows the singing's pace, pauses too, not each word's meaning.
+    static func translated(_ text: String, following words: [LyricWord]) -> [LyricWord] {
+        let sung = letterTimes(of: words)
+        // Languages written without spaces light up letter by letter, as their lines can break anywhere.
+        let pieces = text.split(whereSeparator: \.isWhitespace).flatMap { word -> [String] in
+            guard breaksAnywhere(String(word)) else { return [String(word) + " "] }
+            let letters = word.map { String($0) }
+            return Array(letters.dropLast()) + [letters[letters.count - 1] + " "]
+        }
+        let counts = pieces.map { piece in piece.filter { !$0.isWhitespace }.count }
+        let total = counts.reduce(0, +)
+        guard !sung.isEmpty, total > 0 else { return [] }
+        var done = 0
+        return zip(pieces, counts).map { piece, count in
+            let from = Double(done * sung.count) / Double(total)
+            done += count
+            let to = Double(done * sung.count) / Double(total)
+            let first = sung[min(Int(from), sung.count - 1)], last = sung[max(Int(to.rounded(.up)) - 1, 0)]
+            return LyricWord(text: piece, start: first.start + (first.end - first.start) * (from - from.rounded(.down)),
+                             end: last.end - (last.end - last.start) * (to.rounded(.up) - to))
+        }
+    }
+
+    /// Only sounds ("Yeah, oh", "Brr", "Ey"), which have nothing to translate.
+    static func isFiller(_ text: String) -> Bool {
+        let sound = "^(y+e+a*h*|a+h+|e+[hy]+|o+h*|u+[hgn]+|w+[ou]+h*|wow|hey|b+r+|p+r+|s+k+r+t*|m+h*|(ja){2,}|(ha)+|(je){2,})$"
+        return text.lowercased().split { !$0.isLetter }.allSatisfy { $0.range(of: sound, options: .regularExpression) != nil }
+    }
+
+    /// Each letter with its share of its word's time.
+    private static func letterTimes(of words: [LyricWord]) -> [(character: Character, start: TimeInterval, end: TimeInterval)] {
+        words.flatMap { word in
+            let characters = word.text.filter { !$0.isWhitespace }
+            let share = (word.end - word.start) / Double(max(characters.count, 1))
+            return characters.enumerated().map { index, character in
+                (character: character, start: word.start + share * Double(index), end: word.start + share * Double(index + 1))
+            }
+        }
     }
 
     private static func breaksAnywhere(_ text: String) -> Bool {
