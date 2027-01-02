@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The badges of an album and their explanations, as Apple Music shows them. An album has a badge once one of its
-/// songs on this iPhone has that quality; a lossless one also makes it a Digital Master.
+/// songs on this iPhone has had that quality; a Hi-Res Lossless one also makes it a Digital Master.
 enum BadgeInfo: Identifiable, Hashable {
     case atmos
     case lossless(AudioQuality)
@@ -42,8 +42,40 @@ enum BadgeInfo: Identifiable, Hashable {
             (quality.classification == .hires ? 1 : 0, quality.sampleRate ?? 0, quality.bitDepth ?? 0)
         }
         let best = qualities.filter { $0.losslessBadge != nil }.max { rank($0) < rank($1) }
-        if let best { badges += [.lossless(best), .master] }
+        if let best { badges.append(.lossless(best)) }
+        if best?.classification == .hires { badges.append(.master) }
         return badges
+    }
+}
+
+/// The Dolby Atmos and lossless qualities each song has had on this iPhone, by its key, so its album keeps those
+/// badges after the song is switched to another copy.
+enum SeenQualities {
+    private static let storageKey = "seenQualities"
+
+    private static var all: [String: Data] {
+        UserDefaults.standard.dictionary(forKey: storageKey) as? [String: Data] ?? [:]
+    }
+
+    static func of(_ key: String?) -> [AudioQuality] {
+        guard let key, let data = all[key] else { return [] }
+        return (try? JSONDecoder().decode([AudioQuality].self, from: data)) ?? []
+    }
+
+    static func remember(_ quality: AudioQuality?, for key: String?) {
+        guard let key, let quality, quality.atmos == true || quality.losslessBadge != nil else { return }
+        var list = of(key).filter { ($0.atmos == true) != (quality.atmos == true) }
+        list.append(quality)
+        var songs = all
+        songs[key] = try? JSONEncoder().encode(list)
+        UserDefaults.standard.set(songs, forKey: storageKey)
+    }
+
+    static func forget(_ key: String?) {
+        guard let key else { return }
+        var songs = all
+        songs[key] = nil
+        UserDefaults.standard.set(songs, forKey: storageKey)
     }
 }
 
@@ -70,11 +102,11 @@ extension AudioQuality {
 struct AlbumBadgeRow: View {
     let badges: [BadgeInfo]
     let open: (BadgeInfo) -> Void
-    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 25
+    @ScaledMetric(relativeTo: .footnote) private var height: CGFloat = 20
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 22) { buttons }
+            HStack(spacing: 18) { buttons }
             VStack(alignment: .leading, spacing: 4) { buttons }  // at the largest text sizes
         }
         .foregroundStyle(.ink.opacity(0.6))

@@ -885,6 +885,7 @@ final class AppModel {
         askedCopies.insert(key)
         let here = savingItem(forKey: key) ?? prefetches[key]?.item
         if let here, !copy.matches(here.track.info.audioQuality) {
+            SeenQualities.remember(here.track.info.audioQuality, for: key)  // its album keeps that badge
             downloads.removeValue(forKey: key)?.cancel()
             prefetches.removeValue(forKey: key)?.download.cancel()
             saving.removeAll { $0.track.key == key }
@@ -913,7 +914,10 @@ final class AppModel {
               !copy.matches(state.audioQuality) else { return }
         // Lossless that came instead of Dolby Atmos is what this song plays in from now on.
         LosslessPolicy.choose(LosslessPolicy.Copy.lossless.matches(state.audioQuality) ? .lossless : nil, for: state.key)
-        copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(title)”. It plays in \(Self.shortName(state.audioQuality)).")
+        let plays = Self.shortName(state.audioQuality)
+        copyNotice = Notice(kind: .error, message: copy == .atmos && state.atmosBusy == true
+            ? "The Dolby Atmos source for “\(title)” is busy. It plays in \(plays). Try again in a moment."
+            : "Your computer found no \(copy.name) copy of “\(title)”. It plays in \(plays).")
     }
 
     private static func shortName(_ quality: AudioQuality?) -> String {
@@ -949,7 +953,9 @@ final class AppModel {
             if let saved = track(forKey: key) {
                 if !copy.matches(state.audioQuality) {
                     LosslessPolicy.choose(before, for: key)
-                    copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(saved.title)”. The song on this iPhone stays as it is.")
+                    copyNotice = Notice(kind: .error, message: copy == .atmos && state.atmosBusy == true
+                        ? "The Dolby Atmos source for “\(saved.title)” is busy. Try again in a moment."
+                        : "Your computer found no \(copy.name) copy of “\(saved.title)”. The song on this iPhone stays as it is.")
                     return
                 }
                 guard state.audioQuality?.shownBadge != saved.info.audioQuality?.shownBadge else { return }
@@ -966,7 +972,10 @@ final class AppModel {
                 && playing.info.audioQuality?.losslessBadge == nil
             if !copy.matches(state.audioQuality), !instead {
                 LosslessPolicy.choose(before, for: key)
-                copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(playing.title)”. It keeps playing in \(Self.shortName(playing.info.audioQuality)).")
+                let keeps = Self.shortName(playing.info.audioQuality)
+                copyNotice = Notice(kind: .error, message: copy == .atmos && state.atmosBusy == true
+                    ? "The Dolby Atmos source for “\(playing.title)” is busy. It keeps playing in \(keeps). Try again in a moment."
+                    : "Your computer found no \(copy.name) copy of “\(playing.title)”. It keeps playing in \(keeps).")
                 return
             }
             guard state.audioQuality?.shownBadge != playing.info.audioQuality?.shownBadge else { return }
@@ -981,9 +990,14 @@ final class AppModel {
                 track = savingItem(forKey: key)?.track ?? track
             }
             player.swap(to: track)
+            SeenQualities.remember(playing.info.audioQuality, for: key)
+            SeenQualities.remember(state.audioQuality, for: key)
             if instead {
-                LosslessPolicy.choose(.lossless, for: key)
-                copyNotice = Notice(kind: .warning, message: "Your computer found no Dolby Atmos copy of “\(playing.title)”. It now plays in \(Self.shortName(state.audioQuality)).")
+                let busy = state.atmosBusy == true, now = Self.shortName(state.audioQuality)
+                LosslessPolicy.choose(busy ? before : .lossless, for: key)  // busy: nothing says the song has no Atmos
+                copyNotice = Notice(kind: .warning, message: busy
+                    ? "The Dolby Atmos source for “\(playing.title)” is busy. It now plays in \(now). Try again in a moment."
+                    : "Your computer found no Dolby Atmos copy of “\(playing.title)”. It now plays in \(now).")
             }
             Diagnostics.log("copy \(key): now \(state.audioQuality?.label ?? "another copy")")
         } catch {
@@ -1032,27 +1046,6 @@ final class AppModel {
         }
     }
 
-    /// Keeps whether Dolby Atmos is preferred, which it is while a source that has it is on.
-    func sourcesChanged(_ list: SourceList) {
-        let prefers = list.atmosSources.contains(where: \.enabled)
-        guard prefers != LosslessPolicy.prefersAtmos else { return }
-        LosslessPolicy.prefersAtmos = prefers
-        if prefers { preferAtmos() }
-    }
-
-    /// Dolby Atmos is preferred from now on: lets go of the other copies that were only streamed or sent early, so those
-    /// songs are asked for again. The song playing, saved songs and songs set to a copy by hand stay as they are.
-    private func preferAtmos() {
-        discardPrefetches(keeping: nil)
-        for (key, done) in streamed where key != player.current?.key && !downloadKeys.contains(key)
-            && LosslessPolicy.copy(for: key) == nil && !LosslessPolicy.Copy.atmos.matches(done.item.track.info.audioQuality) {
-            streamed[key] = nil
-            Library.removeIncomplete(key)
-            Diagnostics.log("streamed \(key): discarded, Dolby Atmos is preferred now")
-        }
-        prefetchNext()
-    }
-
     /// Animated artwork for a song that is streaming or was streamed, kept beside its transfer so the player can
     /// show it. Asked for as soon as the stream starts: the computer searches while the audio still arrives, so
     /// the clip is usually there before the song finishes transferring.
@@ -1094,6 +1087,7 @@ final class AppModel {
             defaults.set(Favorites.toggled(track, in: favorites), forKey: Favorites.key)
         }
         playlists.songDeleted(track)
+        SeenQualities.forget(track.key)
         Library.delete(track)
         reload()
     }

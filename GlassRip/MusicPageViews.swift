@@ -482,7 +482,10 @@ struct AlbumView: View {
 
     /// An album's badges, from the songs of it saved on this iPhone. Playlists keep theirs in the details line.
     private var albumBadges: [BadgeInfo] {
-        isPlaylist ? [] : BadgeInfo.album(songs.compactMap { $0.saved?.info.audioQuality })
+        guard !isPlaylist else { return [] }
+        return BadgeInfo.album(songs.compactMap(\.saved).flatMap { song in
+            [song.info.audioQuality].compactMap { $0 } + SeenQualities.of(song.key)
+        })
     }
 
     /// "Hip-Hop/Rap · 2007": the genre comes from songs saved on this iPhone. A playlist's quality follows it.

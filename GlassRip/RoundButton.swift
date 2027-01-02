@@ -5,8 +5,8 @@ extension Color {
     static let go = Color(red: 0.13, green: 0.62, blue: 0.27)
     /// Behind a white symbol: it failed, or delete.
     static let halt = Color(red: 0.87, green: 0.20, blue: 0.20)
-    /// Behind Dolby's symbol: black, but light enough to stand out on a black screen.
-    static let dolby = Color(white: 0.1)
+    /// Behind Dolby's symbol: a soft black, light enough for the glass to show on a dark list.
+    static let dolby = Color(white: 0.32)
 }
 
 /// A small round button with a white symbol on a colour, the size of the ones in a toolbar. `mark` is drawn when

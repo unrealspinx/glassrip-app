@@ -44,6 +44,8 @@ struct PreparedTrack: Decodable {
     var audioQuality: AudioQuality?
     /// Ready, but the lyrics (and perhaps the names and the cover) are still being looked up.
     var detailsPending: Bool?
+    /// No Dolby Atmos this time, because a source for it is resting after an error or limit.
+    var atmosBusy: Bool?
     var error: String?
     var detail: String?
     var code: String?
@@ -401,11 +403,11 @@ struct ServerClient {
         }
         let copy = wanted ?? LosslessPolicy.copy(for: TrackID.key(for: link))
         let atmos = (copy == .atmos || copy == nil) && LosslessPolicy.atmosAllowedNow
-        // The sources checked for Dolby Atmos are asked for it. Servers without this ignore it.
-        let spatial = atmos && LosslessPolicy.prefersAtmos
+        // Sources are asked for Dolby Atmos only for a song it was chosen for: each time uses up part of their limits.
+        let spatial = atmos && copy == .atmos
         if atmos { body["atmos"] = true }
         if spatial { body["spatial"] = true }
-        if (copy == .lossless || (copy == nil && spatial)) && LosslessPolicy.allowedNow || (copy == .atmos && atmos) {
+        if copy == .lossless && LosslessPolicy.allowedNow || spatial {
             // The music folder's file, if one matches, or a source's. For Dolby Atmos too: sources are only asked with it.
             body["lossless"] = true
             if patient { body["wait"] = true }

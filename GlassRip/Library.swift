@@ -242,6 +242,8 @@ enum Library {
         guard exists(audio) else { throw CocoaError(.fileNoSuchFile) }
         let added = modified(audio)
         var info = Self.track(for: audio).info
+        SeenQualities.remember(info.audioQuality, for: track.key)  // its album keeps that badge
+        SeenQualities.remember(quality, for: track.key)
         info.audioQuality = quality
         var place = audio
         if ext == audio.pathExtension.lowercased() || !audioExtensions.contains(ext) {

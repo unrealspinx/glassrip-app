@@ -279,8 +279,14 @@ struct LosslessBadge: View {
 enum LosslessIcon {
     static let menu = drawn(LosslessMark(), CGSize(width: 25, height: 15))
     /// Dolby's symbol, or the system's for spatial sound in a build without the outline.
-    static let atmos = AtmosMarkView.symbol.map { drawn(AtmosShape(outline: $0.path, size: $0.size), CGSize(width: 21, height: 14.9)) }
-        ?? Image(systemName: "person.spatialaudio.fill")
+    static let atmos = dolby(CGSize(width: 21, height: 14.9))
+    /// Smaller for a round button, where the solid shapes would look heavier than the symbols beside them.
+    static let atmosButton = dolby(CGSize(width: 15.5, height: 11))
+
+    private static func dolby(_ size: CGSize) -> Image {
+        AtmosMarkView.symbol.map { drawn(AtmosShape(outline: $0.path, size: $0.size), size) }
+            ?? Image(systemName: "person.spatialaudio.fill")
+    }
 
     private static func drawn(_ mark: some Shape, _ size: CGSize) -> Image {
         let picture = UIGraphicsImageRenderer(size: size).image { context in
@@ -487,13 +493,6 @@ struct AudioQualityCard: View {
                     .accessibilityAddTraits(.isHeader)
                 if let line = quality.formatLine {
                     Text(line).font(.subheadline).foregroundStyle(.white.opacity(0.6))
-                }
-                if let explanation = quality.explanation {
-                    Text(explanation)
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.8))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 6)
                 }
             }
             .padding(.horizontal, 14)

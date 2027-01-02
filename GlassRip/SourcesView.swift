@@ -67,7 +67,7 @@ struct SourcesView: View {
                         } header: {
                             Text("Dolby Atmos Priority")
                         } footer: {
-                            Text("Tap a source's Dolby button to check it: your computer fetches a song from it, and a source that sends Dolby Atmos joins this list. Songs are asked for here first, from the top down. Those without Dolby Atmos play in your normal format. Settings › Dolby Atmos chooses the networks.")
+                            Text("Tap a source's Dolby button to check it: your computer fetches a song from it, and a source that sends Dolby Atmos joins this list. Only a song you turn on Dolby Atmos for asks these, from the top down. Settings › Dolby Atmos chooses the networks.")
                         }
                     }
 
@@ -109,7 +109,6 @@ struct SourcesView: View {
         .sensoryFeedback(trigger: checked) { old, now in
             now.first { old[$0.key] != $0.value }.map { $0.value ? .success : .error }
         }
-        .onChange(of: list) { _, now in if let now { model.sourcesChanged(now) } }
         .refreshable { await reload() }
         .sheet(isPresented: $isAdding) {
             AddSourceView(model: model) { list = $0 }
@@ -311,7 +310,7 @@ private struct SourceRow: View {
             HStack(spacing: 0) {
                 if let checkAtmos {
                     RoundButton(title: "Check \(source.name) for Dolby Atmos", symbol: checked.map { $0 ? "checkmark" : "xmark" },
-                                mark: LosslessIcon.atmos, color: .dolby, isWorking: isChecking, action: checkAtmos)
+                                mark: LosslessIcon.atmosButton, color: .dolby, isWorking: isChecking, action: checkAtmos)
                         .accessibilityValue(isChecking ? "Checking" : (checked ?? source.atmos).map { $0 ? "Has Dolby Atmos" : "No Dolby Atmos" } ?? "")
                 }
                 RoundButton(title: "Test connection to \(source.name)",
