@@ -1140,7 +1140,6 @@ private struct LyricsPanel: View {
         }
     }
 
-    @ViewBuilder
     /// Three taps change the source, for lyrics that are timed wrong.
     private var syncedSource: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1167,6 +1166,7 @@ private struct LyricsPanel: View {
         }
     }
 
+    @ViewBuilder
     private func source(_ kind: String, _ name: String?) -> some View {
         if let name {
             Text("\(kind) from \(name)")
