@@ -77,8 +77,9 @@ TOKEN = "00000000-0000-4000-8000-000000000000"
 
 
 def sources():
-    return {"mode": "lossless", "sources": [
-        {"id": name, "name": name, "role": "audio-resolver", "address": address, "enabled": on, "status": state.get("sources", {}).get(name)}
+    atmos = state.get("atmosSources", {})
+    return {"mode": "lossless", "atmosOrder": [name for name, has in atmos.items() if has], "sources": [
+        {"id": name, "name": name, "atmos": atmos.get(name), "role": "audio-resolver", "address": address, "enabled": on, "status": state.get("sources", {}).get(name)}
         for name, address, on in (("First Source", "one.example.test", True), ("Second \u00b7 Another", "addon.second.example.test", True),
                                   ("Third Source", "three.example.test", False))]}
 
@@ -184,6 +185,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(401, {"code": 401, "error": "Invalid authorization token."})
             print("listenbrainz:", self.headers.get("User-Agent"), body.decode(), flush=True)
             return self.json(200, {"status": "ok"})
+        if urlsplit(self.path).path == "/sources/atmos":
+            time.sleep(3)
+            name = json.loads(body)["id"]
+            state.setdefault("atmosSources", {})[name] = not name.startswith("Third")
+            return self.json(200, sources())
         if urlsplit(self.path).path == "/sources/test":
             time.sleep(1)
             name = json.loads(body)["id"]

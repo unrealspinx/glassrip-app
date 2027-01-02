@@ -1032,9 +1032,17 @@ final class AppModel {
         }
     }
 
+    /// Keeps whether Dolby Atmos is preferred, which it is while a source that has it is on.
+    func sourcesChanged(_ list: SourceList) {
+        let prefers = list.atmosSources.contains(where: \.enabled)
+        guard prefers != LosslessPolicy.prefersAtmos else { return }
+        LosslessPolicy.prefersAtmos = prefers
+        if prefers { preferAtmos() }
+    }
+
     /// Dolby Atmos is preferred from now on: lets go of the other copies that were only streamed or sent early, so those
     /// songs are asked for again. The song playing, saved songs and songs set to a copy by hand stay as they are.
-    func preferAtmos() {
+    private func preferAtmos() {
         discardPrefetches(keeping: nil)
         for (key, done) in streamed where key != player.current?.key && !downloadKeys.contains(key)
             && LosslessPolicy.copy(for: key) == nil && !LosslessPolicy.Copy.atmos.matches(done.item.track.info.audioQuality) {

@@ -45,6 +45,23 @@ if [ "${ONLY:-}" = settings ]; then
   shot 13c-sources-large-text -previewSources YES
   exit 0
 fi
+# The Dolby Atmos check in Sources with its list, and an album's badges.
+if [ "${ONLY:-}" = atmos ]; then
+  shot 60-sources -previewSources YES
+  shot 60b-sources-end -previewSources YES -previewScrollEnd YES
+  launch -previewSources YES -previewTests YES; sleep 3; snap 61-checking; sleep 2; snap 61b-checked; sleep 2; snap 61c-checked
+  shot 61d-list -previewSources YES -previewScrollEnd YES
+  shot 62-album-badges -previewPage "Harbor Lights"
+  shot 62b-album-badges-end -previewPage "Harbor Lights" -previewScrollEnd YES
+  shot 62c-badge-card -previewPage "Harbor Lights" -previewBadge YES
+  shot 63-canvas -previewPlayName "$(song "Moving Tide")" -previewPlayer artwork
+  xcrun simctl ui "$DEVICE" appearance light
+  shot 64-sources-light -previewSources YES
+  xcrun simctl ui "$DEVICE" appearance dark
+  xcrun simctl ui "$DEVICE" content_size accessibility-extra-large
+  shot 65-sources-large-text -previewSources YES
+  exit 0
+fi
 # A song that starts before its cover and lyrics, which follow; one downloaded before they are there; a search in two steps.
 late_shots() {
   rm -f "$LOG"

@@ -41,6 +41,8 @@ struct NowPlayingView: View {
     @AppStorage("darkenPlayer") private var darkens = true
     /// The colours of the animated artwork's first frame, for the colour of the text over it.
     @State private var motionStill: MeltingStill?
+    /// With the animated artwork full screen: where black text reads better than white.
+    @State private var motionReadsBlack = (upper: false, lower: false)
 
     var body: some View {
         if let track = player.current {
@@ -50,11 +52,14 @@ struct NowPlayingView: View {
                 .background { backdrop(track) }
                 .environment(\.colorScheme, isLight || darkInk ? .light : .dark)
                 .task(id: motionKey) {
-                    if motionStillKey != motionKey { motionStill = nil }
+                    if motionStillKey != motionKey { (motionStill, motionReadsBlack) = (nil, (false, false)) }
                     motionStillKey = motionKey
                     guard let url = motion else { return }
                     let still = await MeltingStill.frame(of: url, aspect: canvasIsCover ? 1 : 0.75)
                     if !Task.isCancelled { motionStill = still }
+                    guard !canvasIsCover else { return }
+                    let black = await ArtFlow.blackReadsBetter(over: url)
+                    if !Task.isCancelled { motionReadsBlack = black }
                 }
                 .overlay { qualityOverlay }
                 .sheet(isPresented: $showQualitySettings) {
@@ -451,18 +456,21 @@ struct NowPlayingView: View {
             .padding(.horizontal, 4)
             .padding(.top, 24)
             .padding(.bottom, 37)
-            VolumeBar()
-            HStack(spacing: 0) {
-                panelButton("Lyrics", "quote.bubble", .lyrics)
-                    .disabled(!track.mayHaveLyrics)
-                    .opacity(track.mayHaveLyrics ? 1 : 0.35)
-                    .accessibilityValue(track.mayHaveLyrics ? "" : "Not available for this track")
-                AudioDeviceButton()
-                panelButton("Queue", "list.bullet", .queue)
+            VStack(spacing: 0) {
+                VolumeBar()
+                HStack(spacing: 0) {
+                    panelButton("Lyrics", "quote.bubble", .lyrics)
+                        .disabled(!track.mayHaveLyrics)
+                        .opacity(track.mayHaveLyrics ? 1 : 0.35)
+                        .accessibilityValue(track.mayHaveLyrics ? "" : "Not available for this track")
+                    AudioDeviceButton()
+                    panelButton("Queue", "list.bullet", .queue)
+                }
+                .padding(.horizontal, -6)
+                .padding(.top, 15)
+                .padding(.bottom, 14)
             }
-            .padding(.horizontal, -6)
-            .padding(.top, 15)
-            .padding(.bottom, 14)
+            .environment(\.colorScheme, isLight || darkInkBelow ? .light : .dark)
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .frame(height: hideControls ? 0 : nil, alignment: .top)
@@ -488,7 +496,14 @@ struct NowPlayingView: View {
     /// over the top of the cover, stays as it is.
     private var darkInk: Bool {
         guard !darkens, shown == .artwork, fillsTop else { return false }
-        return (backgroundMotion == nil && coverClip == nil ? coverStill : motionStill)?.readsBlack == true
+        if backgroundMotion != nil { return motionReadsBlack.upper }
+        return (coverClip == nil ? coverStill : motionStill)?.readsBlack == true
+    }
+
+    /// The same for the volume bar and the buttons under it, which a full-screen clip can have on another colour.
+    private var darkInkBelow: Bool {
+        guard !darkens, shown == .artwork, fillsTop, backgroundMotion != nil else { return darkInk }
+        return motionReadsBlack.lower
     }
 
     /// Covers fill the top of the player, except in landscape.

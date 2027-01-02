@@ -198,8 +198,16 @@ def main():
         Path(f"{audio}.json").write_text(json.dumps({
             "title": title, "artists": ["Sample Artist"], "album": "Screenshot Sessions", "albumArtist": "Sample Artist",
             "duration": 120, "explicit": cover == "white", "syncedLyricsSource": "lrc.red", "wordSync": True,
+            **({"audioQuality": QUALITY[title]} if title in QUALITY else {}),
             **({"translations": {"en": meaning}} if meaning else {})}), encoding="utf-8")
         time.sleep(1.1)  # the newest comes first in the library
+
+
+# For the badges on an album page.
+QUALITY = {
+    "Harbor Lights": {"classification": "compressed", "codec": "eac3", "atmos": True, "badge": "Dolby Atmos", "detail": "E-AC-3"},
+    "White Room": {"classification": "hires", "codec": "alac", "lossless": True, "bitDepth": 24, "sampleRate": 96000, "badge": "Hi-Res Lossless", "detail": "24-bit/96 kHz"},
+}
 
 
 if __name__ == "__main__":

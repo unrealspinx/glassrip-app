@@ -183,6 +183,15 @@ struct AudioSource: Decodable, Identifiable, Equatable {
     var address: String?
     var enabled: Bool
     var status: Status?
+    /// Whether its last check found Dolby Atmos; nil before the first one.
+    var atmos: Bool?
+
+    /// The address without what comes before its main name, such as "addon.", to fit beside the buttons.
+    var shortAddress: String? {
+        guard var parts = address?.split(separator: "."), parts.count > 2 else { return address }
+        while parts.count > 2, parts[1].count > 3 { parts.removeFirst() }  // never just an ending such as "co.uk"
+        return parts.joined(separator: ".")
+    }
 
     var statusText: String { !enabled ? "Off" : status?.message ?? "Not used yet" }
 }
@@ -191,6 +200,10 @@ struct SourceList: Decodable, Equatable {
     /// "fast" or "lossless": how long a song waits for a source.
     var mode: String
     var sources: [AudioSource]
+    /// The sources with Dolby Atmos in the order they are asked for it. Nil from a computer that can't check for it.
+    var atmosOrder: [String]?
+
+    var atmosSources: [AudioSource] { (atmosOrder ?? []).compactMap { id in sources.first { $0.id == id } } }
 }
 
 struct SourceManifest: Decodable {
@@ -388,7 +401,7 @@ struct ServerClient {
         }
         let copy = wanted ?? LosslessPolicy.copy(for: TrackID.key(for: link))
         let atmos = (copy == .atmos || copy == nil) && LosslessPolicy.atmosAllowedNow
-        // The sources that can have Dolby Atmos come first, then the usual order. Servers without this ignore it.
+        // The sources checked for Dolby Atmos are asked for it. Servers without this ignore it.
         let spatial = atmos && LosslessPolicy.prefersAtmos
         if atmos { body["atmos"] = true }
         if spatial { body["spatial"] = true }
@@ -507,6 +520,16 @@ struct ServerClient {
         try await changeSources("sources/order", ["ids": ids])
     }
 
+    /// Has the computer fetch a Dolby Atmos song from this source. That can take a minute.
+    func checkAtmos(_ id: String) async throws -> SourceList {
+        try await changeSources("sources/atmos", ["id": id], timeout: 95)
+    }
+
+    /// The order the computer asks the checked sources for Dolby Atmos in.
+    func orderAtmosSources(_ ids: [String]) async throws -> SourceList {
+        try await changeSources("sources/atmos/order", ["ids": ids])
+    }
+
     func setSourceMode(_ mode: String) async throws -> SourceList {
         try await changeSources("sources/update", ["mode": mode])
     }
@@ -526,8 +549,8 @@ struct ServerClient {
         return answer.manifest
     }
 
-    private func changeSources<Answer: Decodable>(_ path: String, _ body: [String: Any]) async throws -> Answer {
-        var post = request(path, timeout: 30)
+    private func changeSources<Answer: Decodable>(_ path: String, _ body: [String: Any], timeout: TimeInterval = 30) async throws -> Answer {
+        var post = request(path, timeout: timeout)
         post.httpMethod = "POST"
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         post.httpBody = try JSONSerialization.data(withJSONObject: body)

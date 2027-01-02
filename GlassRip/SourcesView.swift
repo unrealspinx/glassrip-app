@@ -13,7 +13,10 @@ struct SourcesView: View {
     @State private var testing: AudioSource.ID?
     @State private var tested: [AudioSource.ID: Bool] = [:]
     @State private var fading: [AudioSource.ID: Task<Void, Never>] = [:]
-    @AppStorage(LosslessPolicy.prefersAtmosKey) private var prefersAtmos = false
+    /// The same for the Dolby Atmos check. It can take a minute, so it holds up nothing else.
+    @State private var checking: Set<AudioSource.ID> = []
+    @State private var checked: [AudioSource.ID: Bool] = [:]
+    @State private var fadingChecks: [AudioSource.ID: Task<Void, Never>] = [:]
 
     var body: some View {
         Form {
@@ -23,25 +26,7 @@ struct SourcesView: View {
             if let list {
                 if list.sources.count > 1 {
                     Section {
-                        ForEach(list.sources) { source in
-                            let place = (list.sources.firstIndex(of: source) ?? 0) + 1
-                            HStack {
-                                Text("\(place). \(source.name)")
-                                    .foregroundStyle(source.enabled ? .primary : .secondary)
-                                Spacer()
-                                Image(systemName: "line.3.horizontal")
-                                    .foregroundStyle(.tertiary)
-                                    .accessibilityHidden(true)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAction(named: "Move up") { move(source, to: place - 2) }
-                            .accessibilityAction(named: "Move down") { move(source, to: place) }
-                        }
-                        .onMove { from, to in
-                            var ids = list.sources.map(\.id)
-                            ids.move(fromOffsets: from, toOffset: to)
-                            order(ids)
-                        }
+                        PriorityRows(sources: list.sources, order: order)
                     } header: {
                         Text("Priority")
                     } footer: {
@@ -53,9 +38,11 @@ struct SourcesView: View {
                     Section {
                         ForEach(list.sources) { source in
                             SourceRow(source: source, isBusy: isBusy, isTesting: testing == source.id, tested: tested[source.id],
+                                      isChecking: checking.contains(source.id), checked: checked[source.id],
                                       rename: { name in change { try await $0.updateSource(source.id, name: name) } },
                                       enable: { on in change { try await $0.updateSource(source.id, enabled: on) } },
                                       test: { test(source) },
+                                      checkAtmos: list.atmosOrder == nil ? nil : { checkAtmos(source) },
                                       remove: { removing = source })
                         }
                     }
@@ -70,11 +57,18 @@ struct SourcesView: View {
                 }
 
                 if !list.sources.isEmpty {
-                    Section {
-                        Toggle("Prefer Dolby Atmos when available", isOn: $prefersAtmos)
-                            .onChange(of: prefersAtmos) { _, on in if on { model.preferAtmos() } }
-                    } footer: {
-                        Text("Asks your spatial-capable source first. Songs without Dolby Atmos use your normal order, in lossless where Settings › Lossless allows it. Settings › Dolby Atmos chooses the networks.")
+                    if list.atmosOrder != nil {
+                        Section {
+                            if list.atmosSources.isEmpty {
+                                Text("No sources with Dolby Atmos yet").foregroundStyle(.secondary)
+                            } else {
+                                PriorityRows(sources: list.atmosSources, order: orderAtmos)
+                            }
+                        } header: {
+                            Text("Dolby Atmos Priority")
+                        } footer: {
+                            Text("Tap a source's Dolby button to check it: your computer fetches a song from it, and a source that sends Dolby Atmos joins this list. Songs are asked for here first, from the top down. Those without Dolby Atmos play in your normal format. Settings › Dolby Atmos chooses the networks.")
+                        }
                     }
 
                     Section {
@@ -94,12 +88,16 @@ struct SourcesView: View {
                 Section { ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Loading sources") }
             }
         }
+        #if DEBUG
+        .defaultScrollAnchor(UserDefaults.standard.bool(forKey: "previewScrollEnd") ? .bottom : .top)
+        #endif
         .navigationTitle("Sources")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await reload()
             #if DEBUG
             for source in list?.sources ?? [] where UserDefaults.standard.bool(forKey: "previewTests") {  // screenshot workflow
+                checkAtmos(source)
                 while isBusy { try? await Task.sleep(for: .milliseconds(100)) }
                 test(source)
             }
@@ -108,6 +106,10 @@ struct SourcesView: View {
         .sensoryFeedback(trigger: tested) { old, now in  // only for the test that just ended
             now.first { old[$0.key] != $0.value }.map { $0.value ? .success : .error }
         }
+        .sensoryFeedback(trigger: checked) { old, now in
+            now.first { old[$0.key] != $0.value }.map { $0.value ? .success : .error }
+        }
+        .onChange(of: list) { _, now in if let now { model.sourcesChanged(now) } }
         .refreshable { await reload() }
         .sheet(isPresented: $isAdding) {
             AddSourceView(model: model) { list = $0 }
@@ -123,18 +125,17 @@ struct SourcesView: View {
         }
     }
 
-    private func move(_ source: AudioSource, to index: Int) {
-        var ids = list?.sources.map(\.id) ?? []
-        guard ids.indices.contains(index), let from = ids.firstIndex(of: source.id) else { return }
-        ids.swapAt(from, index)
-        order(ids)
-    }
-
     /// Shows the new order at once; the computer's answer then says how it really is.
     private func order(_ ids: [String]) {
         guard !isBusy else { return }
         list?.sources.sort { (ids.firstIndex(of: $0.id) ?? 0) < (ids.firstIndex(of: $1.id) ?? 0) }
         change(reloadOnFailure: true) { try await $0.orderSources(ids) }
+    }
+
+    private func orderAtmos(_ ids: [String]) {
+        guard !isBusy else { return }
+        list?.atmosOrder = ids
+        change(reloadOnFailure: true) { try await $0.orderAtmosSources(ids) }
     }
 
     private func reload() async {
@@ -167,6 +168,31 @@ struct SourcesView: View {
         }
     }
 
+    /// Checks whether a source sends Dolby Atmos; the computer's answer adds it to the list for that, or takes it out.
+    private func checkAtmos(_ source: AudioSource) {
+        guard checking.insert(source.id).inserted else { return }
+        fadingChecks[source.id]?.cancel()
+        checked[source.id] = nil
+        Task {
+            do {
+                list = try await model.reach { try await $0.checkAtmos(source.id) }.answer
+                problem = nil
+                checked[source.id] = list?.sources.first { $0.id == source.id }?.atmos == true
+            } catch {
+                await reload()
+                let state = list?.sources.first { $0.id == source.id }?.status?.state
+                let saysWhy = problem == nil && source.enabled && (state == "error" || state == "limited")
+                problem = saysWhy ? nil : ServerClient.describe(error)
+                checked[source.id] = false
+            }
+            checking.remove(source.id)
+            fadingChecks[source.id] = Task {
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { checked[source.id] = nil }
+            }
+        }
+    }
+
     /// Runs a change on the computer and shows its answer: the whole list as it is now.
     private func change(reloadOnFailure: Bool = false, _ send: @escaping (ServerClient) async throws -> SourceList,
                         ended: @escaping (_ worked: Bool, _ isFresh: Bool) -> Void = { _, _ in }) {
@@ -189,16 +215,56 @@ struct SourcesView: View {
     }
 }
 
-/// One source: its name, where it is and how it is doing, then a test, Remove and its switch.
+/// Sources in the order they are asked in, to touch and hold and move.
+private struct PriorityRows: View {
+    let sources: [AudioSource]
+    let order: ([String]) -> Void
+
+    var body: some View {
+        ForEach(sources) { source in
+            let place = (sources.firstIndex(of: source) ?? 0) + 1
+            HStack {
+                Text("\(place). \(source.name)")
+                    .foregroundStyle(source.enabled ? .primary : .secondary)
+                Spacer()
+                Image(systemName: "line.3.horizontal")
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAction(named: "Move up") { move(source, to: place - 2) }
+            .accessibilityAction(named: "Move down") { move(source, to: place) }
+        }
+        .onMove { from, to in
+            var ids = sources.map(\.id)
+            ids.move(fromOffsets: from, toOffset: to)
+            order(ids)
+        }
+    }
+
+    private func move(_ source: AudioSource, to index: Int) {
+        var ids = sources.map(\.id)
+        guard ids.indices.contains(index), let from = ids.firstIndex(of: source.id) else { return }
+        ids.swapAt(from, index)
+        order(ids)
+    }
+}
+
+/// One source: its name, where it is and how it is doing, then a Dolby Atmos check, a test, Remove and its switch.
 private struct SourceRow: View {
     let source: AudioSource
     let isBusy: Bool
     let isTesting: Bool
     /// How the test that just ended went.
     let tested: Bool?
+    let isChecking: Bool
+    /// How the Dolby Atmos check that just ended went.
+    let checked: Bool?
     let rename: (String) -> Void
     let enable: (Bool) -> Void
     let test: () -> Void
+    /// Nil when the computer can't check for Dolby Atmos.
+    let checkAtmos: (() -> Void)?
     let remove: () -> Void
     @State private var name = ""
     @Environment(\.dynamicTypeSize) private var textSize
@@ -227,10 +293,11 @@ private struct SourceRow: View {
                         let new = name.trimmingCharacters(in: .whitespacesAndNewlines)
                         if new.isEmpty { name = source.name } else if new != source.name { rename(new) }
                     }
-                if let address = source.address {
+                if let address = source.shortAddress {
                     Text(address)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .accessibilityLabel(source.address ?? address)
                 }
                 Text(source.statusText)
                     .foregroundStyle(source.status?.state == "error" && source.enabled ? Color.red : .secondary)
@@ -242,6 +309,11 @@ private struct SourceRow: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
+                if let checkAtmos {
+                    RoundButton(title: "Check \(source.name) for Dolby Atmos", symbol: checked.map { $0 ? "checkmark" : "xmark" },
+                                mark: LosslessIcon.atmos, color: .dolby, isWorking: isChecking, action: checkAtmos)
+                        .accessibilityValue(isChecking ? "Checking" : (checked ?? source.atmos).map { $0 ? "Has Dolby Atmos" : "No Dolby Atmos" } ?? "")
+                }
                 RoundButton(title: "Test connection to \(source.name)",
                             symbol: tested.map { $0 ? "checkmark" : "xmark" } ?? "antenna.radiowaves.left.and.right",
                             color: tested == false ? .halt : .go, isWorking: isTesting, action: test)

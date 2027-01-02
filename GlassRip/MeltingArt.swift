@@ -98,6 +98,49 @@ enum ArtFlow {
         return white < 3 && black > white * 1.5
     }
 
+    /// Where black text reads better than white over a full-screen clip: over the title and the transport buttons,
+    /// and over the volume bar and the buttons under it. They are judged apart, as a picture can be dark behind one and
+    /// light behind the other. Each goes by a few frames from across the clip: white stays unless all of them agree.
+    static func blackReadsBetter(over video: URL) async -> (upper: Bool, lower: Bool) {
+        let asset = AVURLAsset(url: video)
+        guard let duration = try? await asset.load(.duration) else { return (false, false) }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 300, height: 600)
+        var black = (upper: true, lower: true)
+        for part in [0, 0.25, 0.5, 0.75] {
+            let time = CMTimeMultiplyByFloat64(duration, multiplier: part)
+            guard let frame = try? await generator.image(at: time).image else { return (false, false) }
+            black.upper = black.upper && reads(frame, from: 0.53, to: 0.80)
+            black.lower = black.lower && reads(frame, from: 0.83, to: 0.97)
+        }
+        return black
+    }
+
+    /// Whether black reads better on the part of a frame between these heights of the screen. The clip fills the
+    /// screen, so a wider one shows only its middle.
+    private static func reads(_ frame: CGImage, from top: CGFloat, to bottom: CGFloat) -> Bool {
+        let width = CGFloat(frame.width), height = CGFloat(frame.height), side = 24
+        let screen: CGFloat = 0.46  // an iPhone's width over its height
+        let seen = min(width, height * screen)
+        let area = CGRect(x: (width - seen) / 2 + seen * 0.1, y: height * top,
+                          width: seen * 0.8, height: height * (bottom - top))
+        guard let source = frame.cropping(to: area) else { return false }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                          bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return false }
+        return blackReadsBetter(on: stride(from: 0, to: pixels.count, by: 4).map {
+            SIMD3<Float>(Float(pixels[$0]), Float(pixels[$0 + 1]), Float(pixels[$0 + 2]))
+        })
+    }
+
     static func light(_ color: SIMD3<Float>) -> Float {
         (0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z) / 255
     }

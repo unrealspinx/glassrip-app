@@ -124,7 +124,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Lossless and Dolby Atmos")
                 } footer: {
-                    Text("Songs play in the format below unless you turn on Lossless in a song's ··· menu while it plays, or Prefer Dolby Atmos in Sources. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger and Dolby Atmos is larger too, so choose which networks may use each.")
+                    Text("Songs play in the format below unless you turn on Lossless in a song's ··· menu while it plays. A song plays in Dolby Atmos when a source you checked for it in Sources has it. Your computer then looks in the music folder chosen in GlassRip's Settings there, and in the sources you added. Lossless is about five times larger and Dolby Atmos is larger too, so choose which networks may use each.")
                 }
 
                 Section {

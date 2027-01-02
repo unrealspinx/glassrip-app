@@ -5,12 +5,16 @@ extension Color {
     static let go = Color(red: 0.13, green: 0.62, blue: 0.27)
     /// Behind a white symbol: it failed, or delete.
     static let halt = Color(red: 0.87, green: 0.20, blue: 0.20)
+    /// Behind Dolby's symbol: black, but light enough to stand out on a black screen.
+    static let dolby = Color(white: 0.1)
 }
 
-/// A small round button with a white symbol on a colour, the size of the ones in a toolbar.
+/// A small round button with a white symbol on a colour, the size of the ones in a toolbar. `mark` is drawn when
+/// there is no symbol, for a picture that isn't one of the system's.
 struct RoundButton: View {
     let title: String
-    let symbol: String
+    let symbol: String?
+    var mark: Image?
     let color: Color
     var isWorking = false
     let action: () -> Void
@@ -20,11 +24,13 @@ struct RoundButton: View {
             ZStack {
                 if isWorking {
                     ProgressView().controlSize(.small).tint(.white)
-                } else {
+                } else if let symbol {
                     Image(systemName: symbol)
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
+                } else if let mark {
+                    mark.foregroundStyle(.white)
                 }
             }
             .frame(width: 34, height: 34)

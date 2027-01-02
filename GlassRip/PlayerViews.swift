@@ -385,9 +385,33 @@ struct LosslessMark: Shape {
     private static func lineWidth(_ height: CGFloat) -> CGFloat { max(1, height * 0.1) }
 }
 
-/// The Dolby Atmos wordmark from the app's AtmosMark.txt, when a build adds one; otherwise its name in words.
+/// Badges drawn from outlines in text files a build adds, in LosslessMark.txt's form: sharp at every size.
+enum BadgeArt {
+    typealias Outline = (path: Path, size: CGSize)
+    static let lossless = LosslessMark.load("LosslessBadge")
+    static let hiRes = LosslessMark.load("HiResBadge")
+    static let master = LosslessMark.load("AdmBadge")
+    static let masterMark = LosslessMark.load("AdmMark")
+}
+
+struct BadgeArtView: View {
+    let art: BadgeArt.Outline
+    let height: CGFloat
+
+    var body: some View {
+        AtmosShape(outline: art.path, size: art.size)
+            .fill(style: FillStyle(eoFill: true))  // the letters have holes
+            .frame(width: height * art.size.width / art.size.height, height: height)
+    }
+}
+
+/// The Dolby Atmos logo from AtmosWide.txt, or AtmosTall.txt with "Atmos" under "Dolby", when a build adds them;
+/// else the outline from AtmosMark.txt; else its name in words.
 struct AtmosMarkView: View {
     let height: CGFloat
+    var tall = false
+    private static let wide = LosslessMark.load("AtmosWide")
+    private static let stacked = LosslessMark.load("AtmosTall")
     private static let outline = LosslessMark.load("AtmosMark")
 
     /// Dolby's symbol alone: the two D's the wordmark starts with.
@@ -411,10 +435,8 @@ struct AtmosMarkView: View {
     }()
 
     var body: some View {
-        if let (path, size) = Self.outline {
-            AtmosShape(outline: path, size: size)
-                .fill(style: FillStyle(eoFill: true))  // the letters have holes
-                .frame(width: height * size.width / size.height, height: height)
+        if let art = (tall ? Self.stacked : Self.wide) ?? Self.outline {
+            BadgeArtView(art: art, height: height)
         } else {
             Text("Dolby Atmos").font(.system(size: height * 0.75, weight: .semibold)).lineLimit(1).fixedSize()
         }
@@ -451,7 +473,7 @@ struct AudioQualityCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
-                if quality.atmos == true { AtmosMarkView(height: 30) } else { LosslessMarkView(width: 60, height: 36) }
+                if quality.atmos == true { AtmosMarkView(height: 46, tall: true) } else { LosslessMarkView(width: 60, height: 36) }
             }
                 .foregroundStyle(.white.opacity(0.62))  // gray, as in Apple Music
                 .frame(maxWidth: .infinity)
@@ -465,6 +487,13 @@ struct AudioQualityCard: View {
                     .accessibilityAddTraits(.isHeader)
                 if let line = quality.formatLine {
                     Text(line).font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                }
+                if let explanation = quality.explanation {
+                    Text(explanation)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 6)
                 }
             }
             .padding(.horizontal, 14)

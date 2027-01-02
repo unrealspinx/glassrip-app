@@ -354,6 +354,7 @@ struct AlbumView: View {
     @State private var search = ""
     @State private var searching = false
     @State private var aboutOpen = false
+    @State private var badgeInfo: BadgeInfo?
     /// The album's animated cover from Apple Music, once it is on the phone.
     @State private var motion: URL?
     /// Its first frame, which the page continues below it.
@@ -419,6 +420,7 @@ struct AlbumView: View {
             art = MeltingStill(image, clean: clean)
         }
         .task(id: page?.title) { await loadMotion() }
+        .badgeCard($badgeInfo)
     }
 
     // MARK: Parts
@@ -446,6 +448,15 @@ struct AlbumView: View {
                             plusSymbol: "arrow.down") { shuffled in play(shown, shuffled: shuffled) }
                     .padding(.top, 12)
                 if let about = page?.about, !about.isEmpty { aboutText(about) }
+                if !albumBadges.isEmpty {
+                    AlbumBadgeRow(badges: albumBadges) { badge in
+                        withTransaction(\.disablesAnimations, true) { badgeInfo = badge }  // the card fades in itself
+                    }
+                    .padding(.top, 8)
+                    #if DEBUG
+                    .onAppear { if UserDefaults.standard.bool(forKey: "previewBadge") { badgeInfo = albumBadges.first } }
+                    #endif
+                }
                 Divider().overlay(.ink.opacity(0.25)).padding(.top, 14)
             }
             .frame(maxWidth: .infinity)
@@ -469,14 +480,19 @@ struct AlbumView: View {
         return Text("\(name) \(mark)")
     }
 
-    /// "Hip-Hop/Rap · 2007 · Lossless": the genre and quality come from songs saved on this iPhone.
+    /// An album's badges, from the songs of it saved on this iPhone. Playlists keep theirs in the details line.
+    private var albumBadges: [BadgeInfo] {
+        isPlaylist ? [] : BadgeInfo.album(songs.compactMap { $0.saved?.info.audioQuality })
+    }
+
+    /// "Hip-Hop/Rap · 2007": the genre comes from songs saved on this iPhone. A playlist's quality follows it.
     @ViewBuilder
     private var detailsLine: some View {
         let saved = songs.compactMap(\.saved)
         let genre = isPlaylist ? page?.kind : saved.lazy.compactMap { $0.info.genres?.first }.first ?? page?.kind
         let text = [genre, page?.year].compactMap { $0 }.joined(separator: " · ")
         let badges = Set(saved.compactMap { $0.info.audioQuality?.losslessBadge })
-        let badge = badges.isEmpty ? nil : (badges == ["Hi-Res Lossless"] ? "Hi-Res Lossless" : "Lossless")
+        let badge = !isPlaylist || badges.isEmpty ? nil : (badges == ["Hi-Res Lossless"] ? "Hi-Res Lossless" : "Lossless")
         if !text.isEmpty || badge != nil {
             HStack(spacing: 4) {
                 if !text.isEmpty { Text(text + (badge == nil ? "" : " ·")) }
@@ -570,9 +586,11 @@ struct AlbumView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if let date = released { Text(date) }
                 Text(songsAndLength(all.count, page?.duration ?? all.compactMap(\.duration).reduce(0, +)))
-                // Apple's mark for the master, only once a lossless copy of one of these songs was actually had.
-                if page?.digitalMaster == true, all.contains(where: { $0.saved?.info.audioQuality?.losslessBadge != nil }) {
-                    Text("Apple Digital Master")
+                if albumBadges.contains(.master) {
+                    HStack(spacing: 5) {
+                        if let art = BadgeArt.masterMark { BadgeArtView(art: art, height: 11).accessibilityHidden(true) }
+                        Text("Apple Digital Master")
+                    }
                 }
                 if let copyright = page?.copyright, !copyright.isEmpty { Text(copyright) }
             }
