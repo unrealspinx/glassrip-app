@@ -8,7 +8,7 @@ enum ArtFlow {
 
     /// How much of a clip's top and bottom is never shown: Apple's clips can have a black row there, which would
     /// lie across the screen as a thin line.
-    static let blackRows: CGFloat = 0.004
+    static let blackRows: CGFloat = 0.007
 
     /// The bottom or top edge of a picture, just inside the outermost rows, which can hold a border.
     static func edge(of image: CGImage, top: Bool = false) -> [SIMD3<Float>]? {
@@ -343,6 +343,9 @@ struct MeltingStill: Equatable {
     let shade: Double
     /// Parts of the flow are too light for white text, however dark the rest of it is.
     let glares: Bool
+    /// The same two questions about the colours behind the status bar.
+    let topReadsBlack: Bool
+    let topGlares: Bool
 
     /// `clean` is the same cover without a parental advisory label; only the stripes come from it. `aspect` is the
     /// shape it is shown in, as width by height: a wider or taller picture is cut to it.
@@ -359,12 +362,16 @@ struct MeltingStill: Equatable {
         let plain = clean?.cgImage.map { inner(Self.cut($0, to: aspect)) }
         guard let shown, let edge = ArtFlow.edge(of: plain ?? shown) else {
             (flow, melt, top, topMelt, end, isLight, readsBlack, shade, glares) = (nil, nil, nil, nil, nil, false, false, 0.4, false)
+            (topReadsBlack, topGlares) = (false, false)
             return
         }
         let picture = plain ?? shown
         melt = ArtFlow.melt(shown)
         topMelt = ArtFlow.melt(shown, top: true)
-        top = ArtFlow.edge(of: picture, top: true).flatMap { ArtFlow.above($0) }
+        let topEdge = ArtFlow.edge(of: picture, top: true) ?? []
+        top = topEdge.isEmpty ? nil : ArtFlow.above(topEdge)
+        topReadsBlack = ArtFlow.blackReadsBetter(on: topEdge)
+        topGlares = (topEdge.map { ArtFlow.light($0) }.max() ?? 0) > 0.58
         flow = ArtFlow.image(from: edge)
         end = ArtFlow.end(of: edge)
         let lights = edge.map { ArtFlow.light($0) }.sorted()
@@ -494,6 +501,8 @@ struct MeltingArt: View {
     var room: CGFloat = 0
     /// Whether the flow below the cover is darkened for white text.
     var darkens = true
+    /// Whether colours too light for a white clock come down behind the status bar.
+    var shadesTop = false
 
     /// The height of an album page's animated cover, in widths. The clip is 3:4 and loses the rest from its bottom.
     static let canvas: CGFloat = 1.1
@@ -555,6 +564,14 @@ struct MeltingArt: View {
             .overlay(alignment: .top) {
                 if let still, !videoIsSquare, start > 0 || fall != nil || rim > 0 {
                     MeltingAbove(still: still, width: width, edge: start + rim)
+                }
+            }
+            .overlay(alignment: .top) {
+                if shadesTop, video == nil, let still, still.topGlares, !still.topReadsBlack {
+                    LinearGradient(stops: [.init(color: Color(white: 0.46), location: 0), .init(color: Color(white: 0.46), location: 0.55),
+                                           .init(color: Color(white: 0.46).opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(width: width, height: start + width * 0.08)
+                        .blendMode(.darken)
                 }
             }
         }

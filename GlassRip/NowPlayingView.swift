@@ -75,7 +75,7 @@ struct NowPlayingView: View {
                 .task(id: track.artworkURL) { await loadCover(track.artworkURL) }
                 .offset(y: dragOffset)
                 .presentationBackground(.clear)
-                .preferredColorScheme(isLight ? .light : .dark)  // the status bar too
+                .preferredColorScheme(statusIsDark ? .light : .dark)  // the status bar
                 .accessibilityAction(.escape) { dismiss() }
                 .task(id: autoHideKey) { await autoHide() }
                 .sheet(isPresented: $showSpeed) {
@@ -114,7 +114,7 @@ struct NowPlayingView: View {
                     .transition(.opacity)
             } else if fillsTop, shown == .artwork, backgroundMotion == nil {
                 // The cover goes from edge to edge, and its bottom colours flow down the whole player.
-                MeltingArt(still: coverStill, drop: MeltingArt.statusBar, room: 408, darkens: darkens)  // room for the title and controls
+                MeltingArt(still: coverStill, drop: MeltingArt.statusBar, room: 408, darkens: darkens, shadesTop: !statusIsDark)  // room for the title and controls
                     .compositingGroup()  // fades as one picture: layer by layer, the top comes in brighter than the rest
                     .transition(.opacity)
             }
@@ -492,6 +492,11 @@ struct NowPlayingView: View {
 
     /// A white cover: the player is white, with black text.
     private var isLight: Bool { backgroundMotion == nil && (coverClip == nil || shown != .artwork) && coverStill?.isLight == true }
+
+    /// The clock and its neighbours are black: over a white player, and over a cover whose top is light all the way.
+    private var statusIsDark: Bool {
+        isLight || (shown == .artwork && fillsTop && backgroundMotion == nil && coverClip == nil && coverStill?.topReadsBlack == true)
+    }
 
     /// With the bottom of the player not darkened, its text and controls turn black over colours too light for
     /// white. Only beside the artwork: the lyrics and the queue have their own dark background. The status bar,

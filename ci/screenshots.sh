@@ -52,8 +52,10 @@ if [ "${ONLY:-}" = album ]; then
   shot 66b-album-canvas -previewPage "Harbor Lights"
   shot 66c-album-canvas-pulled -previewPage "Harbor Lights" -previewPulled YES
   shot 66d-album-canvas-end -previewPage "Harbor Lights" -previewScrollEnd YES
-  shot 67-player-motion -previewPlayName "$(song "Paper Boats")" -previewPlayer artwork
-  shot 67b-player-motion-lyrics -previewPlayName "$(song "Paper Boats")" -previewPlayer lyrics -previewControls shown
+  for cover in "Half Light" "White Room"; do shot "69-$cover" -previewPlayName "$(song "$cover")" -previewPlayer artwork -darkenPlayer NO; done
+  shot 62-album-badges -previewPage "Harbor Lights" -previewBadge YES
+  shot 67-player-motion -previewPlayName "$(song "Moving Tide")" -previewPlayer artwork
+  shot 67b-player-motion-lyrics -previewPlayName "$(song "Moving Tide")" -previewPlayer lyrics -previewControls shown
   exit 0
 fi
 # A cover half white and half dark, with the bottom of the player darkened and not, beside covers that are one or the other.
