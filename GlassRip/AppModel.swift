@@ -1032,6 +1032,19 @@ final class AppModel {
         }
     }
 
+    /// Dolby Atmos is preferred from now on: lets go of the other copies that were only streamed or sent early, so those
+    /// songs are asked for again. The song playing, saved songs and songs set to a copy by hand stay as they are.
+    func preferAtmos() {
+        discardPrefetches(keeping: nil)
+        for (key, done) in streamed where key != player.current?.key && !downloadKeys.contains(key)
+            && LosslessPolicy.copy(for: key) == nil && !LosslessPolicy.Copy.atmos.matches(done.item.track.info.audioQuality) {
+            streamed[key] = nil
+            Library.removeIncomplete(key)
+            Diagnostics.log("streamed \(key): discarded, Dolby Atmos is preferred now")
+        }
+        prefetchNext()
+    }
+
     /// Animated artwork for a song that is streaming or was streamed, kept beside its transfer so the player can
     /// show it. Asked for as soon as the stream starts: the computer searches while the audio still arrives, so
     /// the clip is usually there before the song finishes transferring.

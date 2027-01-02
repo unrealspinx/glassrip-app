@@ -387,8 +387,12 @@ struct ServerClient {
             body["audio"] = (wanted != nil && chosen == .aac ? .opus : chosen).rawValue
         }
         let copy = wanted ?? LosslessPolicy.copy(for: TrackID.key(for: link))
-        if copy == .atmos || copy == nil, LosslessPolicy.atmosAllowedNow { body["atmos"] = true }
-        if (copy == .lossless && LosslessPolicy.allowedNow) || (copy == .atmos && LosslessPolicy.atmosAllowedNow) {
+        let atmos = (copy == .atmos || copy == nil) && LosslessPolicy.atmosAllowedNow
+        // The sources that can have Dolby Atmos come first, then the usual order. Servers without this ignore it.
+        let spatial = atmos && LosslessPolicy.prefersAtmos
+        if atmos { body["atmos"] = true }
+        if spatial { body["spatial"] = true }
+        if (copy == .lossless || (copy == nil && spatial)) && LosslessPolicy.allowedNow || (copy == .atmos && atmos) {
             // The music folder's file, if one matches, or a source's. For Dolby Atmos too: sources are only asked with it.
             body["lossless"] = true
             if patient { body["wait"] = true }

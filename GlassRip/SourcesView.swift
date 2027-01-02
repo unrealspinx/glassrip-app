@@ -13,6 +13,7 @@ struct SourcesView: View {
     @State private var testing: AudioSource.ID?
     @State private var tested: [AudioSource.ID: Bool] = [:]
     @State private var fading: [AudioSource.ID: Task<Void, Never>] = [:]
+    @AppStorage(LosslessPolicy.prefersAtmosKey) private var prefersAtmos = false
 
     var body: some View {
         Form {
@@ -70,6 +71,13 @@ struct SourcesView: View {
 
                 if !list.sources.isEmpty {
                     Section {
+                        Toggle("Prefer Dolby Atmos when available", isOn: $prefersAtmos)
+                            .onChange(of: prefersAtmos) { _, on in if on { model.preferAtmos() } }
+                    } footer: {
+                        Text("Asks your spatial-capable source first. Songs without Dolby Atmos use your normal order, in lossless where Settings › Lossless allows it. Settings › Dolby Atmos chooses the networks.")
+                    }
+
+                    Section {
                         Picker("When you play", selection: Binding(
                             get: { list.mode },
                             set: { mode in change { try await $0.setSourceMode(mode) } }
@@ -79,7 +87,7 @@ struct SourcesView: View {
                         }
                         .disabled(isBusy)
                     } footer: {
-                        Text("Fast Start waits up to 3 seconds for a source, Lossless Preferred up to 30. Sources are used only on networks where Settings › Lossless allows it.")
+                        Text("Fast Start waits up to 3 seconds for a source, Lossless Preferred up to 30. A copy that takes longer stays on your computer for later. Sources are used only on networks that Settings allows for Lossless or Dolby Atmos.")
                     }
                 }
             } else if problem == nil {

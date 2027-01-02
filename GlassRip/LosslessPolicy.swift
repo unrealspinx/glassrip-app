@@ -8,6 +8,8 @@ enum LosslessPolicy {
     static let storageKey = "losslessNetwork"
     /// The networks Dolby Atmos may use, chosen apart from Lossless.
     static let atmosStorageKey = "atmosNetwork"
+    /// The switch in Settings › Sources: the sources that can have Dolby Atmos are asked before the others.
+    static let prefersAtmosKey = "prefersAtmos"
     /// Which lossless format to ask the computer for: `automatic`, or a name from its `losslessCodecs`.
     static let codecKey = "losslessCodec"
     static let automatic = "automatic"
@@ -31,7 +33,7 @@ enum LosslessPolicy {
     }
 
     /// The copy chosen for this song in its ··· menu, remembered for each song. Nil for a song never chosen for,
-    /// which follows the Dolby Atmos setting.
+    /// which follows the Dolby Atmos settings.
     static func copy(for key: String?) -> Copy? {
         guard let key else { return nil }
         return Copy.allCases.first { UserDefaults.standard.stringArray(forKey: $0.listKey)?.contains(key) == true }
@@ -98,6 +100,9 @@ enum LosslessPolicy {
     /// Whether the settings allow lossless, and Dolby Atmos, on the network in use right now.
     static var allowedNow: Bool { allows(mode) }
     static var atmosAllowedNow: Bool { allows(atmosMode) }
+
+    /// Off until it is turned on.
+    static var prefersAtmos: Bool { UserDefaults.standard.bool(forKey: prefersAtmosKey) }
 
     private static func allows(_ mode: Mode) -> Bool {
         let path = monitor.currentPath
