@@ -811,7 +811,7 @@ final class AppModel {
             Diagnostics.log("streamed \(key): complete, \(item.total) bytes, not saved")
             if item.track.motionURL == nil, let client { Task { await self.streamMotion(key, client: client) } }
             trimStreamed()
-            return index()  // the library is as it was
+            return self.index()  // the library is as it was
         case .failure(let error):
             var failure = ServerClient.describe(error)
             let downloading = downloadKeys.contains(key)
@@ -1044,7 +1044,7 @@ final class AppModel {
         streamed[key]?.item.track.motionURL = url
         prefetches[key]?.item.track.motionURL = url
         Diagnostics.log("motion \(key): ready for the player")
-        index()
+        self.index()
     }
 
     /// Stops a download. The song playing keeps streaming; any other transfer stops and what arrived is discarded.

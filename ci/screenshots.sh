@@ -45,6 +45,17 @@ if [ "${ONLY:-}" = settings ]; then
   shot 13c-sources-large-text -previewSources YES
   exit 0
 fi
+# A song that starts before its cover and lyrics, which follow; one downloaded before they are there; a search in two steps.
+late_shots() {
+  rm -f "$LOG"
+  launch -previewStream "https://music.youtube.com/watch?v=stub0000006" -previewPlayer lyrics; sleep 3; snap 50-late-waiting; sleep 4; snap 50b-late-arrived
+  sleep 5; snap 50c-late-canvas
+  launch -previewStream "https://music.youtube.com/watch?v=stub0000007" -previewPlayer artwork -previewDownload YES; sleep 3; snap 51-download-waiting; sleep 6; snap 51b-downloaded
+  echo "late: saved files: $(find "$DATA" -newer "$COVERS" -path "*Low Sun*" -o -newer "$COVERS" -path "*Harbor Lights*" | sed "s|$DATA/||" | tr '\n' ';')"
+  launch -previewQuery "sample"; sleep 2; snap 52-search-first; sleep 4; snap 52b-search-settled
+  grep -hE "resolve|ready|playback|stream|details of|download|saved|motion|search" "$LOG" | sed 's/^/late: /' || true
+}
+if [ "${ONLY:-}" = late ]; then late_shots; ls "$OUT"; exit 0; fi
 # Translations that light up with the singing, then the quality settings, the search and an artist's name.
 lyrics_shots() {
   launch -previewPlayName "$(song "Barco de Papel")" -previewPlayer lyrics -lyricsTranslation YES -previewControls shown; sleep 5

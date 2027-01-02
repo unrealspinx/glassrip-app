@@ -5,7 +5,7 @@ Usage: python3 ci/stub.py PORT path/to/covers path/to/song.m4a
 import base64, json, re, sys, threading, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import fixtures
 
@@ -62,6 +62,16 @@ def prepared(key):
                              "label": "Lossless \u00b7 16-bit/44.1 kHz", "origin": "First Source", "originSeconds": 3.4}}
 
 
+def late(answer, asked):
+    """Songs 6 and 7 are sent before their cover and lyrics, which take four seconds more, as the server does since 1.8."""
+    if answer["key"][-7:] not in ("0000006", "0000007"):
+        return answer
+    if asked.get("details") == ["1"]:
+        time.sleep(4)
+        return answer
+    return {**answer, "lyrics": {}, "artwork": None, "detailsPending": True}
+
+
 TOKEN = "00000000-0000-4000-8000-000000000000"
 
 
@@ -112,7 +122,10 @@ class Handler(BaseHTTPRequestHandler):
                                    "released": "2026-02-13", "copyright": "\u2117 2026 Invented Records", "digitalMaster": True,
                                    "about": "Screenshot Sessions is an invented album. It has twelve songs that nobody has recorded, and a drawn cover."})
         if path == "/search":
-            return self.json(200, {"source": "youtube-music", "results": SONGS})
+            quick = "quick=1" in self.path  # clean songs first; the explicit version of the first one follows
+            time.sleep(0.2 if quick else 3)
+            first = {**SONGS[0], "explicit": not quick, "key": "yt-stub000000C" if quick else SONGS[0]["key"]}
+            return self.json(200, {"source": "youtube-music", "results": [first] + SONGS[1:], **({"more": True} if quick else {})})
         if path == "/radio":
             return self.json(200, {"results": list(LISTED.values())[3:]})
         if path == "/import":
@@ -128,8 +141,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, sources())
         if path == "/tracks/yt-stub0000005/motion":  # the one song with animated artwork
             return self.reply(200, "video/mp4", Path(__file__).with_name("motion.mp4").read_bytes())
+        if path == "/tracks/yt-stub0000006/motion":  # found a while after the song started
+            time.sleep(7)
+            return self.reply(200, "video/mp4", Path(__file__).with_name("motion.mp4").read_bytes())
         if path.startswith("/tracks/") and path.count("/") == 2:
-            return self.json(200, prepared(path.rpartition("/")[2]))
+            return self.json(200, late(prepared(path.rpartition("/")[2]), parse_qs(urlsplit(self.path).query)))
         if path.startswith("/stream/"):
             return self.stream()
         if path == "/art/logo":
@@ -184,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
                 state["lossless"] = bool(asked.get("lossless"))
                 if int(video[1][-7:]) > 100:
                     time.sleep(SLOW)  # long enough to see the downloads run
-                return self.json(200, prepared("yt-" + video[1]))
+                return self.json(200, late(prepared("yt-" + video[1]), {}) if asked.get("late") else prepared("yt-" + video[1]))
         self.json(404, {"error": "Not in this stub.", "code": "none"})
 
     def log_message(self, *args):

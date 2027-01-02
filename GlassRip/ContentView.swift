@@ -253,6 +253,12 @@ struct ContentView: View {
             Equalizer.shared.gains = Equalizer.Preset.rock.gains
             previewEqualizer = true
         }
+        if defaults.bool(forKey: "previewDownload") {  // as if Download was tapped the moment the song started
+            Task {
+                while model.player.current == nil { try? await Task.sleep(for: .milliseconds(50)) }
+                if let track = model.player.current { model.download(track) }
+            }
+        }
         let clock = defaults.double(forKey: "previewClock")
         if clock > 0 { Task { await model.player.logClock(at: clock) } }
         #endif
