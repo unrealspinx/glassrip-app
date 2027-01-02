@@ -657,7 +657,7 @@ final class AppModel {
             artworkURL = url
         }
         var lrcURL: URL?
-        if let synced = state.lyrics?.synced, !synced.isEmpty {
+        if let synced = state.lyrics?.synced, !synced.isEmpty, LRCParser.fits(synced, duration: info.duration) {
             let url = folder.appending(path: "lyrics.lrc")
             try? Data(synced.utf8).write(to: url, options: .atomic)
             lrcURL = url
@@ -1280,7 +1280,8 @@ final class AppModel {
         let old = track.info
         var info = Library.merged(old, with: new)
         var lyrics: (url: URL, text: String)?
-        if let synced, !synced.isEmpty, !(old.wordSync == true && info.wordSync != true) {
+        if let synced, !synced.isEmpty, LRCParser.fits(synced, duration: info.duration),
+           !(old.wordSync == true && info.wordSync != true && track.lrcURL != nil) {
             let url = folder.appending(path: "lyrics.lrc")
             try Data(synced.utf8).write(to: url, options: .atomic)
             lyrics = (url, synced)

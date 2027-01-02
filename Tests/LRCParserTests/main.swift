@@ -235,6 +235,13 @@ check(LRCParser.translated("one", following: []).isEmpty && LRCParser.translated
 check(["Yeah", "Oh, oh", "Brr", "Ey, yeah", "", "Skrrt", "¡Wuh!"].allSatisfy(LRCParser.isFiller), "adlibs that are only sounds")
 check(!["¿Me sigue'?", "Ya", "No", "Yeah, mami", "A"].contains(where: LRCParser.isFiller), "adlibs with words")
 
+// Lyrics of the whole song on a snippet of it
+let wholeSong = "[00:01.00] First\n[01:10.00]<01:10.00>Later <01:11.00>on<01:12.00>\n[02:03.80]\n"
+check(!LRCParser.fits(wholeSong, duration: 24), "lyrics that go on after a snippet's end")
+check(LRCParser.fits(wholeSong, duration: 136), "lyrics that end with the song")
+check(LRCParser.fits(wholeSong, duration: 120), "a last line slightly late")
+check(LRCParser.fits(wholeSong, duration: nil) && LRCParser.fits("No times [here]", duration: 24), "nothing to compare")
+
 if failures > 0 {
     print("\(failures) LRC parser check(s) failed")
     exit(1)

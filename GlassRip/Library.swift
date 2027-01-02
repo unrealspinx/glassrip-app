@@ -169,10 +169,20 @@ enum Library {
         let info = (try? Data(contentsOf: infoURL(for: audio)))
             .flatMap { try? decoder.decode(TrackInfo.self, from: $0) } ?? TrackInfo()
         let artwork = artworkURLs(for: audio).first(where: exists)
-        let lrc = exists(lrcURL(for: audio)) ? lrcURL(for: audio) : nil
+        let lrc = lyricsFit(lrcURL(for: audio), duration: info.duration) ? lrcURL(for: audio) : nil
         let motion = exists(motionURL(for: audio)) ? motionURL(for: audio) : nil
         return Track(audioURL: audio, info: info, artworkURL: artwork, lrcURL: lrc, motionURL: motion,
                      key: info.trackKey ?? TrackID.key(for: info.sourceURL))
+    }
+
+    /// Whether there are lyrics and they end with the song. Only the file's end is read.
+    private static func lyricsFit(_ url: URL, duration: Double?) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? file.close() }
+        guard let size = try? file.seekToEnd() else { return true }
+        try? file.seek(toOffset: size > 3000 ? size - 3000 : 0)
+        let end = (try? file.readToEnd()) ?? Data()
+        return LRCParser.fits(String(decoding: end, as: UTF8.self), duration: duration)
     }
 
     private static var decoder: JSONDecoder {
@@ -269,7 +279,8 @@ enum Library {
         let audio = track.audioURL, old = track.info
         guard exists(audio) else { return }
         var info = merged(old, with: new)
-        let losesWords = old.wordSync == true && new.wordSync != true  // a source was down: keep what is saved
+        // A source was down: keep what is saved, unless it was for another version of the song.
+        let losesWords = old.wordSync == true && new.wordSync != true && track.lrcURL != nil
         if let lrc = syncedLyrics, !lrc.isEmpty, !losesWords {
             try Data(lrc.utf8).write(to: lrcURL(for: audio), options: .atomic)
         } else {

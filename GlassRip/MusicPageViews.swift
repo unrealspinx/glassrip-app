@@ -218,21 +218,37 @@ struct ArtistView: View {
                     .font(.title3.bold())
                     .foregroundStyle(.ink)
                     .padding(.horizontal)
-                ForEach(songs) { song in
-                    PageSongRow(song: song, showArtwork: true, client: model.client, isCurrent: model.isCurrent(song),
-                                isPlaying: model.player.isPlaying) {
-                        if model.isCurrent(song) { model.player.togglePlayPause() } else { playSongs(songs, from: song, model: model) }
-                    } playNext: {
-                        if let queued = song.queued { model.enqueue(queued, next: true) }
-                    } addToQueue: {
-                        if let queued = song.queued { model.enqueue(queued, next: false) }
-                    } playCopy: { copy in
-                        playSongs(songs, from: song, as: copy, model: model)
-                    } more: {
-                        if let new = PlaylistSong(song) { AddToPlaylistMenu(model: model, songs: [new]) }
+                // Five at a time, swiped sideways; the next ones show at the edge.
+                let columns = stride(from: 0, to: songs.count, by: 5).map { Array(songs[$0..<min($0 + 5, songs.count)]) }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(columns, id: \.first?.id) { column in
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(column) { topSong($0) }
+                            }
+                            .containerRelativeFrame(.horizontal) { width, _ in columns.count > 1 ? width - 28 : width }
+                        }
                     }
+                    .scrollTargetLayout()
                 }
+                .scrollTargetBehavior(.viewAligned)
+                .scrollDisabled(columns.count < 2)
             }
+        }
+    }
+
+    private func topSong(_ song: PageSong) -> some View {
+        PageSongRow(song: song, showArtwork: true, client: model.client, isCurrent: model.isCurrent(song),
+                    isPlaying: model.player.isPlaying) {
+            if model.isCurrent(song) { model.player.togglePlayPause() } else { playSongs(songs, from: song, model: model) }
+        } playNext: {
+            if let queued = song.queued { model.enqueue(queued, next: true) }
+        } addToQueue: {
+            if let queued = song.queued { model.enqueue(queued, next: false) }
+        } playCopy: { copy in
+            playSongs(songs, from: song, as: copy, model: model)
+        } more: {
+            if let new = PlaylistSong(song) { AddToPlaylistMenu(model: model, songs: [new]) }
         }
     }
 

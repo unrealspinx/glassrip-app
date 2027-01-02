@@ -31,6 +31,19 @@ struct LyricLine: Identifiable, Hashable {
 /// several timestamps on one line, `[offset:±milliseconds]`, and enhanced-LRC word times:
 /// `<00:12.34>Hello <00:12.80>world<00:13.20>`. Metadata tags and malformed lines are skipped.
 enum LRCParser {
+    /// False when the last line comes well after the song's end: the lyrics are for a longer version of it.
+    static func fits(_ text: String, duration: TimeInterval?) -> Bool {
+        guard let duration, duration > 0 else { return true }
+        for line in text.split(whereSeparator: \.isNewline).reversed() {
+            guard line.hasPrefix("["), let end = line.firstIndex(of: "]") else { continue }
+            let parts = line[line.index(after: line.startIndex)..<end].split(separator: ":", maxSplits: 1)
+            guard parts.count == 2, let minutes = Double(parts[0]),
+                  let seconds = Double(parts[1].replacingOccurrences(of: ":", with: ".")) else { continue }
+            return minutes * 60 + seconds <= duration + 10
+        }
+        return true
+    }
+
     static func parse(_ text: String) -> [LyricLine] {
         var offset: TimeInterval = 0
         var entries: [(time: TimeInterval, order: Int, text: String, words: [LyricWord])] = []
