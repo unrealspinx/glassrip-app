@@ -879,7 +879,8 @@ final class AppModel {
     private func checkCopy(_ state: PreparedTrack, title: String) {
         guard askedCopies.remove(state.key) != nil, let copy = LosslessPolicy.copy(for: state.key), copy != .ordinary,
               !copy.matches(state.audioQuality) else { return }
-        LosslessPolicy.choose(nil, for: state.key)
+        // Lossless that came instead of Dolby Atmos is what this song plays in from now on.
+        LosslessPolicy.choose(LosslessPolicy.Copy.lossless.matches(state.audioQuality) ? .lossless : nil, for: state.key)
         copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(title)”. It plays in \(Self.shortName(state.audioQuality)).")
     }
 
@@ -928,7 +929,10 @@ final class AppModel {
                 return
             }
             guard let playing = player.current, playing.key == key, !playing.isSaved else { return }
-            if !copy.matches(state.audioQuality) {
+            // No Dolby Atmos, but the computer has the song in lossless now: that plays instead of going to waste.
+            let instead = copy == .atmos && LosslessPolicy.allowedNow && LosslessPolicy.Copy.lossless.matches(state.audioQuality)
+                && playing.info.audioQuality?.losslessBadge == nil
+            if !copy.matches(state.audioQuality), !instead {
                 LosslessPolicy.choose(before, for: key)
                 copyNotice = Notice(kind: .error, message: "Your computer found no \(copy.name) copy of “\(playing.title)”. It keeps playing in \(Self.shortName(playing.info.audioQuality)).")
                 return
@@ -945,6 +949,10 @@ final class AppModel {
                 track = savingItem(forKey: key)?.track ?? track
             }
             player.swap(to: track)
+            if instead {
+                LosslessPolicy.choose(.lossless, for: key)
+                copyNotice = Notice(kind: .warning, message: "Your computer found no Dolby Atmos copy of “\(playing.title)”. It now plays in \(Self.shortName(state.audioQuality)).")
+            }
             Diagnostics.log("copy \(key): now \(state.audioQuality?.label ?? "another copy")")
         } catch {
             guard !Task.isCancelled else { return }
