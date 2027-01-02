@@ -137,7 +137,7 @@ struct NowPlayingView: View {
 
     /// Lyrics fall back to the artwork for a track without any, and come back with the next one that has them.
     private var shown: Panel {
-        panel == .lyrics && player.current?.hasLyrics != true ? .artwork : panel
+        panel == .lyrics && player.current?.mayHaveLyrics != true ? .artwork : panel
     }
 
     private func content(_ track: Track) -> some View {
@@ -454,9 +454,9 @@ struct NowPlayingView: View {
             VolumeBar()
             HStack(spacing: 0) {
                 panelButton("Lyrics", "quote.bubble", .lyrics)
-                    .disabled(!track.hasLyrics)
-                    .opacity(track.hasLyrics ? 1 : 0.35)
-                    .accessibilityValue(track.hasLyrics ? "" : "Not available for this track")
+                    .disabled(!track.mayHaveLyrics)
+                    .opacity(track.mayHaveLyrics ? 1 : 0.35)
+                    .accessibilityValue(track.mayHaveLyrics ? "" : "Not available for this track")
                 AudioDeviceButton()
                 panelButton("Queue", "list.bullet", .queue)
             }

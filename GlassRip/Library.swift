@@ -104,6 +104,9 @@ struct Track: Identifiable, Hashable {
     /// Only lyrics that follow the song: ones without times are never shown.
     var hasLyrics: Bool { lrcURL != nil }
 
+    /// Also true while the computer is still looking, so the lyrics stay open from one song to the next.
+    var mayHaveLyrics: Bool { hasLyrics || detailsPending }
+
     /// Artwork, lyrics (or known to be instrumental) and animated artwork are all saved.
     var hasAllDetails: Bool { artworkURL != nil && (hasLyrics || info.instrumental == true) && motionURL != nil }
 

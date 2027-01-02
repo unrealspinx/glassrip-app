@@ -63,12 +63,13 @@ def prepared(key):
 
 
 def late(answer, asked):
-    """Songs 6 and 7 are sent before their cover and lyrics, which take four seconds more, as the server does since 1.8."""
-    if answer["key"][-7:] not in ("0000006", "0000007"):
+    """Songs 6 to 8 are sent before their cover and lyrics, as the server does since 1.8. Song 8 turns out to have no lyrics."""
+    number = answer["key"][-7:]
+    if number not in ("0000006", "0000007", "0000008"):
         return answer
     if asked.get("details") == ["1"]:
-        time.sleep(4)
-        return answer
+        time.sleep(4 if number == "0000007" else 10)
+        return {**answer, "lyrics": {}} if number == "0000008" else answer
     return {**answer, "lyrics": {}, "artwork": None, "detailsPending": True}
 
 

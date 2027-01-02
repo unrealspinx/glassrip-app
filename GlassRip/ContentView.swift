@@ -486,7 +486,7 @@ struct SongMenu: View {
             if !model.player.isCurrent(track) { play() }
             openPlayer(.lyrics)
         }
-        .disabled(!track.hasLyrics)
+        .disabled(!track.mayHaveLyrics)
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: true) }
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.enqueue(.saved(track), next: false) }
         AddToPlaylistMenu(model: model, songs: [PlaylistSong(track)])

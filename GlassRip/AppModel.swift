@@ -115,6 +115,7 @@ final class AppModel {
     private(set) var copySwitching: String?
     var copyNotice: Notice?
     @ObservationIgnored private var copyTask: Task<Void, Never>?
+    @ObservationIgnored private var motionRequests: Set<String> = []  // songs whose animated artwork is being waited for
     /// Songs being played with one of the buttons in their row.
     @ObservationIgnored private var askedCopies: Set<String> = []
 
@@ -1035,6 +1036,8 @@ final class AppModel {
     /// show it. Asked for as soon as the stream starts: the computer searches while the audio still arrives, so
     /// the clip is usually there before the song finishes transferring.
     private func streamMotion(_ key: String, client: ServerClient) async {
+        guard motionRequests.insert(key).inserted else { return }  // the request already waiting brings it
+        defer { motionRequests.remove(key) }
         guard let clip = await client.motion("tracks/\(key)/motion", patience: 120).clip,
               streamed[key] != nil || saving.contains(where: { $0.track.key == key }) || prefetches[key] != nil,
               let folder = try? Library.incompleteFolder(for: key) else { return }
